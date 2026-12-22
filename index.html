@@ -91,6 +91,23 @@
         <label class="check"><input id="upper" type="checkbox"><span>ЗАГЛАВНЫМИ буквами</span></label>
         <label class="check"><input id="strip" type="checkbox"><span>Убрать точки и запятые</span></label>
         <label class="check"><input id="anim" type="checkbox"><span>Появление с лёгким увеличением</span></label>
+
+        <div class="field old"><span>Старые субтитры в ролике</span>
+          <div class="seg four" id="cover">
+            <button type="button" data-v="off" class="on">Оставить</button>
+            <button type="button" data-v="erase">Стереть</button>
+            <button type="button" data-v="blur">Размыть</button>
+            <button type="button" data-v="box">Плашка</button>
+          </div>
+        </div>
+        <div id="coverOpts" hidden>
+          <p class="hint">Подвиньте рамку на видео так, чтобы старые субтитры оказались внутри. Стирание лучше всего убирает белый текст на спокойном фоне. Если остаются следы, выберите «Размыть» или «Плашка».</p>
+          <label class="field"><span>Положение рамки</span><input id="cTop" type="range" min="0" max="95" step="1"></label>
+          <label class="field"><span>Высота рамки</span><input id="cH" type="range" min="3" max="45" step="1"></label>
+          <label class="field"><span>Ширина рамки</span><input id="cW" type="range" min="30" max="100" step="1"></label>
+          <label class="field" id="cLevelBox"><span>Сила стирания</span><input id="cLevel" type="range" min="0" max="100" step="1"></label>
+          <button id="cHere" class="btn ghost wide" type="button">Поставить мои субтитры на это место</button>
+        </div>
       </div>
 
       <div class="pane" data-pane="export">

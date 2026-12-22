@@ -109,3 +109,7 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
   .frame video { max-height: 56vh; }
   .caps { max-height: none; }
 }
+
+.field.old { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.seg.four { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.seg.four button { font-size: 13px; padding: 10px 2px; font-weight: 500; }

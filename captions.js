@@ -278,3 +278,140 @@ export function splitAtSilence(audio, sr = 16000, maxLen = 28, minLen = 16) {
   if (total - pos > sr * 0.3 || !segs.length) segs.push([pos, total]);
   return segs;
 }
+
+// ---------- Старые субтитры, вшитые в ролик ----------
+
+export const DEFAULT_COVER = { mode: 'off', top: 0.62, h: 0.12, w: 0.9, level: 0.5 };
+
+export function coverRect(W, H, c) {
+  const w = Math.round(W * c.w);
+  const x = Math.round((W - w) / 2);
+  const y = Math.min(H - 4, Math.round(H * c.top));
+  const h = Math.min(Math.round(H * c.h), H - y);
+  return { x, y, w, h };
+}
+
+let tmpCanvas = null;
+function getTmp(w, h) {
+  if (!tmpCanvas) tmpCanvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : document.createElement('canvas');
+  if (tmpCanvas.width !== w || tmpCanvas.height !== h) { tmpCanvas.width = w; tmpCanvas.height = h; }
+  return tmpCanvas;
+}
+
+/**
+ * Убирает старые субтитры в выбранной области кадра. В ctx уже должен быть нарисован кадр.
+ * erase: находит светлые буквы и закрашивает их цветом соседних точек;
+ * blur: размывает область; box: закрывает тёмной плашкой.
+ */
+export function applyCover(ctx, W, H, c) {
+  if (!c || c.mode === 'off') return;
+  const { x, y, w, h } = coverRect(W, H, c);
+  if (w < 8 || h < 8) return;
+  if (c.mode === 'box') {
+    ctx.save();
+    ctx.fillStyle = '#101014';
+    roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.2);
+    ctx.fill();
+    ctx.restore();
+  } else if (c.mode === 'blur') {
+    const sw = Math.max(2, Math.round(w / 40)), sh = Math.max(2, Math.round(h / 40));
+    const tmp = getTmp(sw, sh);
+    const t = tmp.getContext('2d');
+    t.imageSmoothingEnabled = true;
+    t.drawImage(ctx.canvas, x, y, w, h, 0, 0, sw, sh);
+    ctx.save();
+    roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.2);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
+    ctx.restore();
+  } else if (c.mode === 'erase') {
+    const img = ctx.getImageData(x, y, w, h);
+    eraseText(img.data, w, h, c.level, Math.max(2, Math.round(W * 0.006)));
+    ctx.putImageData(img, x, y);
+  }
+}
+
+let buf = null;
+function buffers(n) {
+  if (!buf || buf.n !== n) {
+    buf = { n, mask: new Uint8Array(n), m2: new Uint8Array(n), L: new Int32Array(n), R: new Int32Array(n), U: new Int32Array(n), D: new Int32Array(n), copy: new Uint8ClampedArray(n * 4) };
+  }
+  return buf;
+}
+
+/** Закрашивает светлый текст в области. d: RGBA, level 0..1: насколько смело считать точку буквой. */
+export function eraseText(d, w, h, level = 0.5, rad = 4) {
+  const n = w * h;
+  const { mask, m2, L, R, U, D, copy } = buffers(n);
+  const thr = 235 - level * 110;
+  const spread = 50 + level * 50;
+  let any = 0;
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const r = d[p], g = d[p + 1], b = d[p + 2];
+    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const on = mn >= thr && mx - mn < spread ? 1 : 0;
+    mask[i] = on;
+    any |= on;
+  }
+  if (!any) return;
+
+  // Расширяем маску, чтобы захватить тень и обводку букв.
+  for (let yy = 0; yy < h; yy++) {
+    const row = yy * w;
+    let last = -1e9;
+    for (let xx = 0; xx < w; xx++) { if (mask[row + xx]) last = xx; m2[row + xx] = xx - last <= rad ? 1 : 0; }
+    last = 1e9;
+    for (let xx = w - 1; xx >= 0; xx--) { if (mask[row + xx]) last = xx; if (last - xx <= rad) m2[row + xx] = 1; }
+  }
+  for (let xx = 0; xx < w; xx++) {
+    let last = -1e9;
+    for (let yy = 0; yy < h; yy++) { const i = yy * w + xx; if (m2[i]) last = yy; mask[i] = yy - last <= rad ? 1 : 0; }
+    last = 1e9;
+    for (let yy = h - 1; yy >= 0; yy--) { const i = yy * w + xx; if (m2[i]) last = yy; if (last - yy <= rad) mask[i] = 1; }
+  }
+
+  // Для каждой точки буквы ищем ближайшие чистые точки слева, справа, сверху и снизу.
+  for (let yy = 0; yy < h; yy++) {
+    const row = yy * w;
+    let last = -1;
+    for (let xx = 0; xx < w; xx++) { const i = row + xx; if (!mask[i]) last = i; L[i] = last; }
+    last = -1;
+    for (let xx = w - 1; xx >= 0; xx--) { const i = row + xx; if (!mask[i]) last = i; R[i] = last; }
+  }
+  for (let xx = 0; xx < w; xx++) {
+    let last = -1;
+    for (let yy = 0; yy < h; yy++) { const i = yy * w + xx; if (!mask[i]) last = i; U[i] = last; }
+    last = -1;
+    for (let yy = h - 1; yy >= 0; yy--) { const i = yy * w + xx; if (!mask[i]) last = i; D[i] = last; }
+  }
+  for (let i = 0; i < n; i++) {
+    if (!mask[i]) continue;
+    let r = 0, g = 0, b = 0, ws = 0;
+    const l = L[i], rr = R[i], u = U[i], dn = D[i];
+    if (l >= 0) { const k = 1 / (i - l); r += d[l * 4] * k; g += d[l * 4 + 1] * k; b += d[l * 4 + 2] * k; ws += k; }
+    if (rr >= 0) { const k = 1 / (rr - i); r += d[rr * 4] * k; g += d[rr * 4 + 1] * k; b += d[rr * 4 + 2] * k; ws += k; }
+    if (u >= 0) { const k = w / (i - u); r += d[u * 4] * k; g += d[u * 4 + 1] * k; b += d[u * 4 + 2] * k; ws += k; }
+    if (dn >= 0) { const k = w / (dn - i); r += d[dn * 4] * k; g += d[dn * 4 + 1] * k; b += d[dn * 4 + 2] * k; ws += k; }
+    if (ws > 0) { const p = i * 4; copy[p] = r / ws; copy[p + 1] = g / ws; copy[p + 2] = b / ws; }
+  }
+  for (let i = 0; i < n; i++) if (mask[i]) { const p = i * 4; d[p] = copy[p]; d[p + 1] = copy[p + 1]; d[p + 2] = copy[p + 2]; }
+
+  // Сглаживаем закрашенные места, чтобы не было полос.
+  copy.set(d.subarray(0, n * 4));
+  const br = Math.max(1, rad >> 1);
+  for (let yy = 0; yy < h; yy++) {
+    for (let xx = 0; xx < w; xx++) {
+      const i = yy * w + xx;
+      if (!mask[i]) continue;
+      let r = 0, g = 0, b = 0, c = 0;
+      const y0 = yy - br < 0 ? 0 : yy - br, y1 = yy + br >= h ? h - 1 : yy + br;
+      const x0 = xx - br < 0 ? 0 : xx - br, x1 = xx + br >= w ? w - 1 : xx + br;
+      for (let y2 = y0; y2 <= y1; y2++) for (let x2 = x0; x2 <= x1; x2++) { const p = (y2 * w + x2) * 4; r += copy[p]; g += copy[p + 1]; b += copy[p + 2]; c++; }
+      const p = i * 4;
+      d[p] = r / c; d[p + 1] = g / c; d[p + 2] = b / c;
+    }
+  }
+}

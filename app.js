@@ -1,6 +1,6 @@
 import {
   FONTS, PRESETS, DEFAULT_STYLE, groupWords, fixTimes, setCaptionText,
-  findCaption, drawCaption, toSRT, splitAtSilence,
+  findCaption, drawCaption, toSRT, splitAtSilence, DEFAULT_COVER, coverRect, applyCover,
 } from './captions.js';
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,7 @@ const els = {
   noText: $('noText'), caps: $('caps'),
   presets: $('presets'), font: $('font'), size: $('size'), y: $('y'), words: $('words'),
   color: $('color'), accent: $('accent'), upper: $('upper'), strip: $('strip'), anim: $('anim'),
+  cover: $('cover'), coverOpts: $('coverOpts'), cTop: $('cTop'), cH: $('cH'), cW: $('cW'), cLevel: $('cLevel'), cLevelBox: $('cLevelBox'), cHere: $('cHere'),
   sizeV: $('sizeV'), yV: $('yV'), wordsV: $('wordsV'),
   export: $('export'), expProgress: $('expProgress'), expError: $('expError'),
   result: $('result'), download: $('download'), resultInfo: $('resultInfo'), srt: $('srt'),
@@ -25,6 +26,8 @@ const state = {
   words: [],          // слова после распознавания, как есть
   caps: [],           // субтитры на экране
   style: loadStyle(),
+  cover: { ...DEFAULT_COVER },
+  tab: 'speech',
   modelKey: 'best',
   busy: false,
   worker: null,
@@ -76,6 +79,8 @@ function openFile(file) {
   state.url = URL.createObjectURL(file);
   state.words = [];
   state.caps = [];
+  state.cover = { ...DEFAULT_COVER };
+  syncStyleUI();
   els.video.src = state.url;
   els.drop.hidden = true;
   els.editor.hidden = false;
@@ -95,6 +100,7 @@ els.video.addEventListener('loadedmetadata', () => {
   els.overlay.height = Math.round(vh * k);
   state.dirty = true;
 });
+for (const ev of ['seeked', 'loadeddata', 'pause', 'play']) els.video.addEventListener(ev, () => { state.dirty = true; });
 els.video.addEventListener('error', () => {
   if (!state.file) return;
   els.asrError.hidden = false;
@@ -104,6 +110,8 @@ els.video.addEventListener('error', () => {
 // ---------- Вкладки ----------
 
 function showTab(name) {
+  state.tab = name;
+  state.dirty = true;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === name));
 }
@@ -116,7 +124,7 @@ els.model.querySelectorAll('button').forEach((b) => b.addEventListener('click', 
 
 // ---------- Предпросмотр ----------
 
-const octx = els.overlay.getContext('2d');
+const octx = els.overlay.getContext('2d', { willReadFrequently: true });
 let lastT = -1;
 function tick() {
   const t = els.video.currentTime || 0;
@@ -125,6 +133,7 @@ function tick() {
     state.dirty = false;
     const W = els.overlay.width, H = els.overlay.height;
     octx.clearRect(0, 0, W, H);
+    drawCoverPreview(W, H);
     if (state.caps.length) drawCaption(octx, W, H, t, state.caps, state.style);
     else drawCaption(octx, W, H, 1, DEMO, { ...state.style, anim: false });
     markCurrent(t);
@@ -132,6 +141,26 @@ function tick() {
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
+
+/** Показывает на предпросмотре, как будет убран старый текст, и рамку области. */
+function drawCoverPreview(W, H) {
+  const c = state.cover;
+  if (c.mode === 'off') return;
+  const { x, y, w, h } = coverRect(W, H, c);
+  if (c.mode !== 'box' && els.video.readyState >= 2 && els.video.videoWidth) {
+    const kx = els.video.videoWidth / W, ky = els.video.videoHeight / H;
+    try { octx.drawImage(els.video, x * kx, y * ky, w * kx, h * ky, x, y, w, h); } catch { return; }
+  }
+  applyCover(octx, W, H, c);
+  if (state.tab === 'style' && els.video.paused) {
+    octx.save();
+    octx.strokeStyle = '#c8ff4d';
+    octx.lineWidth = Math.max(2, W / 300);
+    octx.setLineDash([W / 60, W / 90]);
+    octx.strokeRect(x, y, w, h);
+    octx.restore();
+  }
+}
 
 let nowEl = null;
 function markCurrent(t) {
@@ -373,10 +402,37 @@ function buildStyleUI() {
   els.upper.addEventListener('change', () => { state.style.upper = els.upper.checked; styleChanged(); });
   els.strip.addEventListener('change', () => { state.style.stripPunct = els.strip.checked; styleChanged(); });
   els.anim.addEventListener('change', () => { state.style.anim = els.anim.checked; styleChanged(); });
+  els.cover.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    const was = state.cover.mode;
+    state.cover.mode = b.dataset.v;
+    if (was === 'off' && state.cover.mode !== 'off') els.video.pause();
+    syncStyleUI(); coverChanged();
+  }));
+  els.cTop.addEventListener('input', () => { state.cover.top = els.cTop.value / 100; coverChanged(); });
+  els.cH.addEventListener('input', () => { state.cover.h = els.cH.value / 100; coverChanged(); });
+  els.cW.addEventListener('input', () => { state.cover.w = els.cW.value / 100; coverChanged(); });
+  els.cLevel.addEventListener('input', () => { state.cover.level = els.cLevel.value / 100; coverChanged(); });
+  els.cHere.addEventListener('click', () => {
+    state.style.y = Math.min(0.92, Math.max(0.08, state.cover.top + state.cover.h / 2));
+    syncStyleUI(); styleChanged();
+  });
   syncStyleUI();
 }
 
+function coverChanged() {
+  state.dirty = true;
+  clearResult();
+}
+
 function syncStyleUI() {
+  const c = state.cover;
+  els.cover.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === c.mode));
+  els.coverOpts.hidden = c.mode === 'off';
+  els.cLevelBox.hidden = c.mode !== 'erase';
+  els.cTop.value = Math.round(c.top * 100);
+  els.cH.value = Math.round(c.h * 100);
+  els.cW.value = Math.round(c.w * 100);
+  els.cLevel.value = Math.round(c.level * 100);
   const s = state.style;
   els.presets.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.key === s.preset));
   els.font.value = s.font;
@@ -456,7 +512,7 @@ els.export.addEventListener('click', async () => {
   }
 });
 
-export async function renderVideo(onProgress, caps = state.caps, style = state.style, file = state.file) {
+export async function renderVideo(onProgress, caps = state.caps, style = state.style, file = state.file, cover = state.cover) {
   const mbn = await import('./vendor/mediabunny.min.mjs');
   await loadFonts();
   fixTimes(caps);
@@ -469,7 +525,7 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
   H = Math.round(H * k / 2) * 2;
 
   const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: cover.mode === 'erase' });
 
   const output = new mbn.Output({
     format: new mbn.Mp4OutputFormat({ fastStart: 'in-memory' }),
@@ -485,6 +541,7 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
       processedWidth: W, processedHeight: H,
       process: (sample) => {
         sample.draw(ctx, 0, 0, W, H);
+        applyCover(ctx, W, H, cover);
         drawCaption(ctx, W, H, sample.timestamp, caps, style);
         return canvas;
       },
