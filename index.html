@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Субтитры для рилс прямо в браузере</title>
+<meta name="description" content="Загрузите ролик, и страница сама распознает речь, нарисует крупные субтитры по словам и отдаст готовый MP4. Бесплатно, без регистрации и водяного знака. Видео не покидает ваше устройство.">
+<meta property="og:title" content="Субтитры для рилс прямо в браузере">
+<meta property="og:description" content="Речь распознаётся на вашем устройстве. Без регистрации, без водяного знака, без загрузки видео на сервер.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span>Субтитры для рилс</div>
+  <p class="lead">Ролик остаётся на вашем устройстве. Без регистрации и водяного знака.</p>
+</header>
+
+<main id="app">
+  <section id="drop" class="drop" tabindex="0">
+    <input id="file" type="file" accept="video/*,.mp4,.mov,.webm,.mkv" hidden>
+    <div class="drop-inner">
+      <div class="drop-icon" aria-hidden="true"></div>
+      <h1>Перетащите сюда ролик</h1>
+      <p>или нажмите, чтобы выбрать файл. Подойдут MP4, MOV и WebM.</p>
+      <button id="pick" class="btn primary" type="button">Выбрать ролик</button>
+      <ul class="facts">
+        <li>Речь распознаётся прямо в браузере</li>
+        <li>Субтитры по словам, пять стилей</li>
+        <li>Готовый MP4 и файл SRT</li>
+      </ul>
+      <p id="support" class="warn" hidden></p>
+    </div>
+  </section>
+
+  <section id="editor" class="editor" hidden>
+    <div class="stage">
+      <div id="frame" class="frame">
+        <video id="video" playsinline controls></video>
+        <canvas id="overlay"></canvas>
+      </div>
+      <button id="another" class="btn ghost small" type="button">Другой ролик</button>
+    </div>
+
+    <div class="panel">
+      <nav class="tabs" role="tablist">
+        <button class="tab on" data-tab="speech" type="button">1. Речь</button>
+        <button class="tab" data-tab="text" type="button">2. Текст</button>
+        <button class="tab" data-tab="style" type="button">3. Стиль</button>
+        <button class="tab" data-tab="export" type="button">4. Готово</button>
+      </nav>
+
+      <div class="pane on" data-pane="speech">
+        <label class="field"><span>Язык речи</span>
+          <select id="lang">
+            <option value="russian">Русский</option>
+            <option value="english">English</option>
+            <option value="ukrainian">Українська</option>
+            <option value="belarusian">Беларуская</option>
+            <option value="kazakh">Қазақша</option>
+            <option value="uzbek">Oʻzbekcha</option>
+          </select>
+        </label>
+        <div class="field"><span>Качество распознавания</span>
+          <div class="seg" id="model">
+            <button type="button" data-v="fast">Быстро<small>около 200 МБ, бывают ошибки</small></button>
+            <button type="button" data-v="best" class="on">Точно<small>около 560 МБ, почти без ошибок</small></button>
+          </div>
+        </div>
+        <p class="hint">Модель скачивается один раз и остаётся в памяти браузера. В следующий раз всё начнётся сразу.</p>
+        <button id="run" class="btn primary wide" type="button">Распознать речь</button>
+        <div id="asrProgress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+        <p id="asrError" class="warn" hidden></p>
+      </div>
+
+      <div class="pane" data-pane="text">
+        <p id="noText" class="hint">Сначала распознайте речь на первой вкладке. Здесь появится текст, и его можно будет поправить.</p>
+        <div id="caps" class="caps"></div>
+      </div>
+
+      <div class="pane" data-pane="style">
+        <div class="field"><span>Стиль</span><div id="presets" class="presets"></div></div>
+        <label class="field"><span>Шрифт</span><select id="font"></select></label>
+        <label class="field"><span>Размер <b id="sizeV"></b></span><input id="size" type="range" min="25" max="90" step="1"></label>
+        <label class="field"><span>Высота на экране <b id="yV"></b></span><input id="y" type="range" min="8" max="92" step="1"></label>
+        <label class="field"><span>Слов на экране <b id="wordsV"></b></span><input id="words" type="range" min="1" max="6" step="1"></label>
+        <div class="row">
+          <label class="field color"><span>Текст</span><input id="color" type="color"></label>
+          <label class="field color"><span>Акцент</span><input id="accent" type="color"></label>
+        </div>
+        <label class="check"><input id="upper" type="checkbox"><span>ЗАГЛАВНЫМИ буквами</span></label>
+        <label class="check"><input id="strip" type="checkbox"><span>Убрать точки и запятые</span></label>
+        <label class="check"><input id="anim" type="checkbox"><span>Появление с лёгким увеличением</span></label>
+      </div>
+
+      <div class="pane" data-pane="export">
+        <p class="hint">Страница заново соберёт ролик с субтитрами. Звук остаётся как был. На длинных роликах это занимает примерно столько же, сколько длится сам ролик.</p>
+        <button id="export" class="btn primary wide" type="button">Собрать MP4 с субтитрами</button>
+        <div id="expProgress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+        <p id="expError" class="warn" hidden></p>
+        <div id="result" class="result" hidden>
+          <a id="download" class="btn primary wide" download>Скачать ролик</a>
+          <p id="resultInfo" class="hint"></p>
+        </div>
+        <button id="srt" class="btn ghost wide" type="button">Скачать субтитры файлом SRT</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Распознавание речи работает на открытой модели Whisper. Сделано с помощью ИИ.</p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
