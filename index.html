@@ -41,9 +41,14 @@
       </div>
       <div id="oldNote" class="note" hidden>
         <p></p>
-        <div class="seg two" id="oldBtns">
+        <div class="seg one" id="oldBtns">
           <button type="button" data-v="new">Загрузить ролик без субтитров</button>
-          <button type="button" data-v="keep">Оставить этот</button>
+          <button type="button" data-v="only">Оставить их, свои не добавлять</button>
+          <button type="button" data-v="keep">Оставить их и добавить свои</button>
+        </div>
+        <div class="seg one" id="oldBtns2" hidden>
+          <button type="button" data-v="asr" class="on">Распознать речь для набора</button>
+          <button type="button" data-v="own">Всё-таки добавить свои субтитры</button>
         </div>
       </div>
       <button id="another" class="btn ghost small" type="button">Другой ролик</button>
@@ -59,7 +64,7 @@
       </nav>
 
       <div class="pane on" data-pane="speech">
-        <label class="field"><span>Язык речи</span>
+        <label class="field"><span>Язык, на котором говорят в ролике</span>
           <select id="lang">
             <option value="russian">Русский</option>
             <option value="english">English</option>
@@ -96,6 +101,7 @@
       </div>
 
       <div class="pane" data-pane="style">
+        <label class="check"><input id="own" type="checkbox" checked><span>Накладывать мои субтитры на видео</span></label>
         <div class="field"><span>Стиль</span><div id="presets" class="presets"></div></div>
         <label class="field"><span>Шрифт</span><select id="font"></select></label>
         <label class="field"><span>Размер <b id="sizeV"></b></span><input id="size" type="range" min="25" max="90" step="1"></label>
@@ -129,6 +135,7 @@
       </div>
 
       <div class="pane" data-pane="export">
+        <p id="noOwn" class="warn" hidden>Свои субтитры выключены, поэтому готовый ролик будет таким же, как исходный. Включить их можно на вкладке «Стиль».</p>
         <p class="hint">Страница заново соберёт ролик с субтитрами. Звук остаётся как был. На длинных роликах это занимает примерно столько же, сколько длится сам ролик.</p>
         <button id="export" class="btn primary wide" type="button">Собрать MP4 с субтитрами</button>
         <div id="expProgress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
@@ -142,8 +149,20 @@
 
       <div class="pane" data-pane="kit">
         <p class="hint">Набор публикаций из этого ролика: короткие нарезки, пост для Telegram, подпись для Instagram и карусель. Видео остаётся на вашем устройстве, на сервер уходит только текст ролика.</p>
-        <p id="kitNeed" class="hint">Сначала распознайте речь на первой вкладке и проверьте текст на второй. Набор делается из этого текста.</p>
+        <div id="kitNeed">
+          <p class="hint">Набор делается из текста ролика, поэтому сначала нужно распознать речь. Если свои субтитры выключены, на видео этот текст не попадёт.</p>
+          <label class="field"><span>Язык, на котором говорят в ролике</span><select id="kitLang"></select></label>
+          <button id="kitAsr" class="btn primary wide" type="button">Распознать речь</button>
+          <p class="hint tiny">После распознавания текст можно проверить и поправить на вкладке «2. Текст».</p>
+        </div>
         <div id="kitSetup" hidden>
+          <label class="field"><span>На каком языке писать посты и карусель</span>
+            <select id="kitWrite">
+              <option value="">Как в ролике</option>
+              <option value="русский">По-русски</option>
+              <option value="английский">По-английски</option>
+            </select>
+          </label>
           <button id="kitGo" class="btn primary wide" type="button">Сделать набор</button>
           <div id="kitProgress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
           <p id="kitError" class="warn" hidden></p>
@@ -157,7 +176,7 @@
           <div id="kitOut" hidden>
             <h3 class="kh">Нарезки</h3>
             <p id="kitNote" class="hint"></p>
-            <label class="check"><input id="kitWithSubs" type="checkbox" checked><span>С субтитрами, как на вкладке «Стиль»</span></label>
+            <label class="check"><input id="kitWithSubs" type="checkbox" checked><span>Накладывать мои субтитры на нарезки</span></label>
             <div id="kitClips"></div>
             <button id="kitAllClips" class="btn ghost wide" type="button">Собрать все нарезки подряд</button>
 

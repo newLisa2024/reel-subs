@@ -4,7 +4,7 @@
 // Адрес сервера по умолчанию. Другой адрес можно вписать в настройках на вкладке.
 export const DEFAULT_SERVER = 'https://reel-week-elenal777.waw0.amvera.tech';
 
-const LS = { url: 'kit-url', key: 'kit-key', theme: 'kit-theme' };
+const LS = { url: 'kit-url', key: 'kit-key', theme: 'kit-theme', write: 'kit-write' };
 const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const put = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* ничего */ } };
 
@@ -62,7 +62,7 @@ function wrap(ctx, text, maxW) {
 }
 
 /** Рисует один слайд карусели 1080x1350. */
-export function drawSlide(ctx, slide, index, total, themeKey, accent) {
+export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = 'Листайте дальше') {
   const W = 1080, H = 1350, pad = 84, maxW = W - pad * 2;
   const th = THEMES[themeKey] || THEMES.dark;
   ctx.fillStyle = th.bg;
@@ -129,12 +129,12 @@ export function drawSlide(ctx, slide, index, total, themeKey, accent) {
   }
   ctx.font = '500 28px "Onest"';
   ctx.fillStyle = th.mute;
-  if (index > 0) ctx.fillText(`${index + 1} из ${total}`, pad, H - 64);
-  if (index < total - 1) {
+  if (index > 0) ctx.fillText(`${index + 1} / ${total}`, pad, H - 64);
+  if (index < total - 1 && swipe) {
     ctx.textAlign = 'right';
     ctx.fillStyle = th.glow ? accent : th.ink;
     ctx.font = '700 28px "Onest"';
-    ctx.fillText('Листайте дальше', W - pad, H - 64);
+    ctx.fillText(swipe, W - pad, H - 64);
     ctx.textAlign = 'left';
   }
 }
@@ -187,7 +187,7 @@ export function initKit(app) {
     progress: $('kitProgress'), error: $('kitError'), out: $('kitOut'), note: $('kitNote'),
     clips: $('kitClips'), allClips: $('kitAllClips'), withSubs: $('kitWithSubs'),
     tg: $('kitTg'), ig: $('kitIg'), slides: $('kitSlides'), theme: $('kitTheme'), zip: $('kitZip'),
-    settings: $('kitSettings'),
+    settings: $('kitSettings'), lang: $('kitLang'), asr: $('kitAsr'), write: $('kitWrite'),
   };
   const kit = { plan: null, segs: [], duration: 0, theme: get(LS.theme) || 'dark', urls: [] };
   const server = () => (get(LS.url) || DEFAULT_SERVER).replace(/\/+$/, '');
@@ -198,6 +198,27 @@ export function initKit(app) {
   el.key.addEventListener('change', () => put(LS.key, el.key.value.trim()));
   el.settings.open = !server() || !get(LS.key);
 
+  // Язык речи: тот же выбор, что на вкладке «Речь».
+  for (const o of app.els.lang.options) el.lang.append(new Option(o.textContent, o.value));
+  el.lang.addEventListener('change', () => { app.els.lang.value = el.lang.value; app.els.lang.dispatchEvent(new Event('change')); });
+  app.els.lang.addEventListener('change', () => { el.lang.value = app.els.lang.value; });
+  el.asr.addEventListener('click', () => app.startAsr('kit'));
+  el.write.value = get(LS.write);
+  el.write.addEventListener('change', () => { put(LS.write, el.write.value); if (kit.plan) renderSlides(); });
+  el.withSubs.addEventListener('change', () => app.setOwnSubs(el.withSubs.checked));
+
+  /** Подпись «листайте» на языке набора. Для остальных языков её нет. */
+  function swipeText() {
+    const w = el.write.value, l = app.els.lang.value;
+    if (w === 'русский' || (!w && l === 'russian')) return 'Листайте дальше';
+    if (w === 'английский' || (!w && l === 'english')) return 'Swipe';
+    return '';
+  }
+  function sync() {
+    el.withSubs.checked = app.state.ownSubs;
+    el.lang.value = app.els.lang.value;
+  }
+
   function fail(text) { el.progress.hidden = true; el.error.hidden = false; el.error.textContent = text; }
   function fmt(t) { const m = Math.floor(t / 60); return `${m}:${String(Math.floor(t - m * 60)).padStart(2, '0')}`; }
 
@@ -206,6 +227,7 @@ export function initKit(app) {
     const has = app.state.caps.length > 0;
     el.need.hidden = has;
     el.setup.hidden = !has;
+    sync();
     if (kit.file !== app.state.file) { kit.file = app.state.file; reset(); }
   }
   function reset() {
@@ -228,7 +250,7 @@ export function initKit(app) {
       const r = await fetch(`${server()}/api/plan`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-access-key': get(LS.key) },
-        body: JSON.stringify({ segments: kit.segs.map((s) => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text.slice(0, 600) })), duration: kit.duration, language: app.els.lang.value }),
+        body: JSON.stringify({ segments: kit.segs.map((s) => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text.slice(0, 600) })), duration: kit.duration, language: app.els.lang.value, write_language: el.write.value }),
       });
       if (!r.ok) {
         let msg = `Сервер ответил ошибкой ${r.status}.`;
@@ -312,7 +334,7 @@ export function initKit(app) {
     app.els.video.pause();
     ui.link.hidden = true;
     try {
-      const subs = el.withSubs.checked;
+      const subs = app.state.ownSubs;
       const blob = await app.renderVideo(
         (p) => app.setProgress(ui.prog, p, `Собираю нарезку: ${Math.round(p * 100)}%`),
         subs ? app.state.caps : [], app.state.style, app.state.file,
@@ -370,7 +392,7 @@ export function initKit(app) {
       box.className = 'kslide';
       const c = document.createElement('canvas');
       c.width = 1080; c.height = 1350;
-      const draw = () => drawSlide(c.getContext('2d'), s, i, slides.length, kit.theme, app.state.style.accent);
+      const draw = () => drawSlide(c.getContext('2d'), s, i, slides.length, kit.theme, app.state.style.accent, swipeText());
       draw();
       const t = document.createElement('input');
       t.type = 'text'; t.value = s.title; t.title = 'Заголовок слайда';
@@ -403,5 +425,5 @@ export function initKit(app) {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   });
 
-  return { refresh, kit };
+  return { refresh, sync, kit };
 }

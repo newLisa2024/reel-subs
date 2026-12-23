@@ -12,7 +12,7 @@ const els = {
   noText: $('noText'), caps: $('caps'),
   presets: $('presets'), font: $('font'), size: $('size'), y: $('y'), words: $('words'),
   color: $('color'), accent: $('accent'), upper: $('upper'), strip: $('strip'), anim: $('anim'),
-  oldNote: $('oldNote'), oldBtns: $('oldBtns'), bands: $('bands'),
+  oldNote: $('oldNote'), oldBtns: $('oldBtns'), oldBtns2: $('oldBtns2'), own: $('own'), noOwn: $('noOwn'), bands: $('bands'),
   fixBox: $('fixBox'), fixFrom: $('fixFrom'), fixTo: $('fixTo'), fixAdd: $('fixAdd'), fixList: $('fixList'),
   cover: $('cover'), coverOpts: $('coverOpts'), cTop: $('cTop'), cH: $('cH'), cW: $('cW'), cLevel: $('cLevel'), cLevelBox: $('cLevelBox'), cHere: $('cHere'),
   sizeV: $('sizeV'), yV: $('yV'), wordsV: $('wordsV'),
@@ -28,6 +28,8 @@ const state = {
   file: null, url: null,
   words: [],          // слова после распознавания, как есть
   caps: [],           // субтитры на экране
+  ownSubs: true,      // накладывать ли свои субтитры на видео
+  afterAsr: null,     // на какую вкладку вернуться после распознавания
   style: loadStyle(),
   cover: cloneCover(),
   fixes: loadFixes(),
@@ -94,6 +96,7 @@ function openFile(file) {
   state.words = [];
   state.caps = [];
   state.found = false;
+  state.ownSubs = true;
   state.follow = null;
   state.cover = cloneCover();
   state.yTouched = false;
@@ -155,7 +158,8 @@ function tick() {
     const W = els.overlay.width, H = els.overlay.height;
     octx.clearRect(0, 0, W, H);
     drawCoverPreview(W, H);
-    if (state.caps.length) drawCaption(octx, W, H, t, state.caps, state.style, yAtFn());
+    if (!state.ownSubs) { /* свои субтитры выключены */ }
+    else if (state.caps.length) drawCaption(octx, W, H, t, state.caps, state.style, yAtFn());
     else drawCaption(octx, W, H, 1, DEMO, { ...state.style, anim: false });
     markCurrent(t);
   }
@@ -200,12 +204,14 @@ function seekTo(v, t) {
   });
 }
 
-function setOldNote(text, withButtons) {
+/** buttons: false = без кнопок, 'kept' = выбрано «свои не добавлять», иначе первый вопрос. */
+function setOldNote(text, buttons) {
   els.oldNote.hidden = !text;
-  els.oldNote.classList.toggle('quiet', !withButtons);
+  els.oldNote.classList.toggle('quiet', !buttons);
   els.oldNote.querySelector('p').textContent = text || '';
-  els.oldBtns.hidden = !withButtons;
-  els.oldBtns.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.cover.mode));
+  els.oldBtns.hidden = !buttons || buttons === 'kept';
+  els.oldBtns2.hidden = buttons !== 'kept';
+  els.oldBtns2.querySelector('[data-v="asr"]').textContent = state.caps.length ? 'Открыть вкладку «5. Набор»' : 'Распознать речь для набора';
 }
 
 async function scanOldSubs() {
@@ -250,15 +256,41 @@ async function scanOldSubs() {
 }
 
 function oldNoteText() {
+  if (!state.ownSubs) {
+    return state.caps.length
+      ? 'Субтитры ролика остаются, свои я не добавляю: ни в просмотре, ни в нарезках, ни в готовом MP4. Текст распознан, можно открывать вкладку «5. Набор».'
+      : 'Субтитры ролика остаются, свои я не добавляю: ни в просмотре, ни в нарезках, ни в готовом MP4. Для набора всё равно нужен текст ролика. Распознайте речь, на видео она не ляжет.';
+  }
   if (state.cover.mode !== 'off') return 'Старые субтитры убираются способом со вкладки «Стиль». Он может задеть надписи и картинки в кадре, проверьте ролик целиком.';
   return 'В этом ролике уже есть субтитры. Лучше загрузить версию без них: убрать вшитый текст чисто нельзя, а два текста на экране мешают друг другу.';
 }
 
 els.oldBtns.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.v === 'new') { if (!state.busy) els.file.click(); return; }
+  if (b.dataset.v === 'only') { setOwnSubs(false); return; }
   state.found = false;
   setOldNote('', false);
 }));
+els.oldBtns2.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.v === 'own') { setOwnSubs(true); return; }
+  if (state.caps.length) showTab('kit'); else startAsr('kit');
+}));
+
+/** Включает или выключает свои субтитры сразу везде: просмотр, нарезки, готовый MP4. */
+function setOwnSubs(on) {
+  state.ownSubs = on;
+  syncStyleUI();
+  state.dirty = true;
+  clearResult();
+}
+
+/** Запускает распознавание и после него открывает вкладку back. */
+function startAsr(back) {
+  if (state.busy || !state.file) return;
+  state.afterAsr = back;
+  showTab('speech');
+  els.run.click();
+}
 
 /** Высота для новых субтитров в момент t, если они идут по следу старых. */
 function yAtFn() {
@@ -267,6 +299,7 @@ function yAtFn() {
   return (t) => f.track[Math.max(0, Math.min(f.track.length - 1, Math.floor(t / f.dur * f.track.length)))];
 }
 
+let kitUI = null;
 let nowEl = null;
 function markCurrent(t) {
   if (!state.caps.length) return;
@@ -373,16 +406,22 @@ els.run.addEventListener('click', async () => {
     state.words = words;
     regroup();
     setProgress(els.asrProgress, 1, `Готово: ${words.length} слов. Проверьте текст на второй вкладке.`);
-    showTab('text');
+    showTab(state.afterAsr || 'text');
+    syncStyleUI();
     clearResult();
   } catch (err) {
     els.asrProgress.hidden = true;
     els.asrError.hidden = false;
     els.asrError.textContent = humanError(err);
   } finally {
+    state.afterAsr = null;
     setBusy(false);
   }
 });
+
+// Язык речи запоминается, чтобы не выбирать его каждый раз.
+try { const l = localStorage.getItem('subs-lang'); if (l && [...els.lang.options].some((o) => o.value === l)) els.lang.value = l; } catch { /* ничего */ }
+els.lang.addEventListener('change', () => { try { localStorage.setItem('subs-lang', els.lang.value); } catch { /* ничего */ } });
 
 function humanError(err) {
   const m = String(err?.message || err);
@@ -532,6 +571,7 @@ function buildStyleUI() {
   });
   els.color.addEventListener('input', () => { state.style.color = els.color.value; styleChanged(); });
   els.accent.addEventListener('input', () => { state.style.accent = els.accent.value; styleChanged(); });
+  els.own.addEventListener('change', () => setOwnSubs(els.own.checked));
   els.upper.addEventListener('change', () => { state.style.upper = els.upper.checked; styleChanged(); });
   els.strip.addEventListener('change', () => { state.style.stripPunct = els.strip.checked; styleChanged(); });
   els.anim.addEventListener('change', () => { state.style.anim = els.anim.checked; styleChanged(); });
@@ -602,7 +642,10 @@ function syncStyleUI() {
   els.cH.value = Math.round(bd.h * 100);
   els.cW.value = Math.round(bd.w * 100);
   renderBands();
-  if (state.found) setOldNote(oldNoteText(), true);
+  if (state.found) setOldNote(oldNoteText(), state.ownSubs ? 'ask' : 'kept');
+  els.own.checked = state.ownSubs;
+  els.noOwn.hidden = state.ownSubs;
+  kitUI?.sync();
   els.cLevel.value = Math.round(c.level * 100);
   const s = state.style;
   els.presets.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.key === s.preset));
@@ -659,13 +702,13 @@ els.srt.addEventListener('click', () => {
 
 els.export.addEventListener('click', async () => {
   if (state.busy || !state.file) return;
-  if (!state.caps.length) { showTab('speech'); return; }
+  if (state.ownSubs && !state.caps.length) { showTab('speech'); return; }
   setBusy(true);
   clearResult();
   els.expError.hidden = true;
   els.video.pause();
   try {
-    const blob = await renderVideo((p) => setProgress(els.expProgress, p, `Собираю ролик: ${Math.round(p * 100)}%`));
+    const blob = await renderVideo((p) => setProgress(els.expProgress, p, `Собираю ролик: ${Math.round(p * 100)}%`), state.ownSubs ? state.caps : []);
     state.outUrl = URL.createObjectURL(blob);
     els.download.href = state.outUrl;
     els.download.download = `${baseName()}-subs.mp4`;
@@ -733,7 +776,7 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
   return new Blob([output.target.buffer], { type: 'video/mp4' });
 }
 
-const kitUI = initKit({ state, els, renderVideo, setBusy, setProgress, baseName });
+kitUI = initKit({ state, els, renderVideo, setBusy, setProgress, baseName, setOwnSubs, startAsr });
 
 // Для автоматической проверки страницы.
 window.__subs = { state, renderVideo, regroup, showTab, extractAudio, syncStyleUI, kitUI };

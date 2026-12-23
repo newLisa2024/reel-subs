@@ -151,3 +151,5 @@ input[type=password] { font: inherit; color: var(--ink); background: var(--bg); 
 
 .seg.two { grid-template-columns: 1fr 1fr; gap: 6px; }
 .seg.two button { font-size: 13px; padding: 9px 4px; font-weight: 500; }
+.seg.one { grid-template-columns: 1fr; gap: 6px; }
+.seg.one button { font-size: 13px; padding: 9px 8px; font-weight: 500; }
