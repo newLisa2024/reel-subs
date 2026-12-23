@@ -41,10 +41,9 @@
       </div>
       <div id="oldNote" class="note" hidden>
         <p></p>
-        <div class="seg three" id="oldBtns">
-          <button type="button" data-v="erase">Стереть</button>
-          <button type="button" data-v="box">Закрыть плашкой</button>
-          <button type="button" data-v="off">Оставить</button>
+        <div class="seg two" id="oldBtns">
+          <button type="button" data-v="new">Загрузить ролик без субтитров</button>
+          <button type="button" data-v="keep">Оставить этот</button>
         </div>
       </div>
       <button id="another" class="btn ghost small" type="button">Другой ролик</button>
@@ -119,7 +118,7 @@
           </div>
         </div>
         <div id="coverOpts" hidden>
-          <p class="hint">Рамка на видео показывает, где убирается старый текст. Если субтитры в ролике стоят в двух местах, добавьте вторую рамку. Стирание убирает светлый текст. Если остаются следы, выберите «Размыть» или «Плашка».</p>
+          <p class="hint">Запасной способ: лучше взять ролик без субтитров. Рамка на видео показывает, где убирается старый текст. Стирание убирает светлый текст и может задеть надписи и картинки в кадре, поэтому проверьте ролик целиком. Если остаются следы, выберите «Размыть» или «Плашка».</p>
           <div class="bands" id="bands"></div>
           <label class="field"><span>Положение рамки</span><input id="cTop" type="range" min="0" max="95" step="1"></label>
           <label class="field"><span>Высота рамки</span><input id="cH" type="range" min="3" max="45" step="1"></label>

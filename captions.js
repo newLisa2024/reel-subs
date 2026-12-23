@@ -881,3 +881,59 @@ export function fixWords(words, userFixes = []) {
   }
   return changed;
 }
+
+/**
+ * Ищет высоту, где новые субтитры меньше всего закроют лицо, графику и старый текст.
+ * Смотрит, в какой горизонтальной полосе кадра за весь ролик меньше всего деталей.
+ * frames: кадры RGBA шириной w и высотой h. avoid: полосы [{ top, h }], куда вставать нельзя.
+ * Возвращает { y: доля высоты кадра (центр субтитра), sure: нашлось ли явно свободное место }.
+ */
+export function findFreeY(frames, w, h, avoid = [], lo = 0.16, hi = 0.8) {
+  const N = frames.length;
+  if (!N) return { y: DEFAULT_STYLE.y, sure: false };
+  const x0 = Math.round(w * 0.08), x1 = Math.round(w * 0.92);
+  const rows = frames.map((d) => {
+    const r = new Float32Array(h);
+    for (let y = 0; y < h; y++) {
+      let s = 0, p = y * w * 4 + x0 * 4;
+      let prev = d[p] * 2 + d[p + 1] * 5 + d[p + 2];
+      for (let x = x0 + 1; x < x1; x++) {
+        p += 4;
+        const l = d[p] * 2 + d[p + 1] * 5 + d[p + 2];
+        const g = Math.abs(l - prev);
+        if (g > 48) s += Math.min(g, 480);
+        // кожа: лицо закрывать хуже всего
+        const R = d[p], G = d[p + 1], B = d[p + 2];
+        if (R > 95 && G > 40 && B > 20 && R > G + 15 && R > B + 15 && R - Math.min(G, B) < 130) s += 110;
+        prev = l;
+      }
+      r[y] = s / (x1 - x0) / 8;
+    }
+    return r;
+  });
+  const half = Math.round(h * 0.075);
+  let best = DEFAULT_STYLE.y, bestCost = Infinity, usual = Infinity;
+  const per = new Float32Array(N);
+  for (let c = Math.round(h * lo); c <= Math.round(h * hi); c += Math.max(1, Math.round(h * 0.01))) {
+    const a = Math.max(0, c - half), b = Math.min(h - 1, c + half);
+    for (let k = 0; k < N; k++) {
+      let s = 0;
+      for (let y = a; y <= b; y++) s += rows[k][y];
+      per[k] = s / (b - a + 1);
+    }
+    const sorted = Float32Array.from(per).sort();
+    let mean = 0;
+    for (let k = 0; k < N; k++) mean += per[k];
+    let cost = mean / N + 0.6 * sorted[Math.min(N - 1, Math.floor(N * 0.9))];
+    for (const z of avoid) {
+      const over = Math.min(b / h, z.top + z.h) - Math.max(a / h, z.top);
+      if (over > 0) cost += 40 * over / (2 * half / h);
+    }
+    cost += Math.abs(c / h - 0.72) * 1.5;   // при прочих равных ближе к привычному месту
+    if (Math.abs(c / h - DEFAULT_STYLE.y) <= 0.006) usual = cost;
+    if (cost < bestCost) { bestCost = cost; best = c / h; }
+  }
+  // Явно свободного места нет: остаёмся на привычном.
+  if (bestCost > usual * 0.6) return { y: DEFAULT_STYLE.y, sure: false };
+  return { y: best, sure: true };
+}

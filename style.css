@@ -148,3 +148,6 @@ input[type=password] { font: inherit; color: var(--ink); background: var(--bg); 
 .kslide canvas { width: 100%; height: auto; border-radius: 10px; display: block; margin-bottom: 6px; }
 .kslide input, .kslide textarea { font-size: 13px; padding: 7px 9px; margin-bottom: 6px; resize: vertical; }
 #kitOut textarea { resize: vertical; }
+
+.seg.two { grid-template-columns: 1fr 1fr; gap: 6px; }
+.seg.two button { font-size: 13px; padding: 9px 4px; font-weight: 500; }

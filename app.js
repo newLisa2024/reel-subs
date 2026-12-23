@@ -1,6 +1,6 @@
 import {
   FONTS, PRESETS, DEFAULT_STYLE, groupWords, fixTimes, setCaptionText,
-  findCaption, drawCaption, toSRT, splitAtSilence, cloneCover, coverRect, applyCover, detectOldSubs, fixWords,
+  findCaption, drawCaption, toSRT, splitAtSilence, cloneCover, coverRect, applyCover, detectOldSubs, findFreeY, fixWords,
 } from './captions.js';
 import { initKit } from './kit.js';
 
@@ -96,6 +96,9 @@ function openFile(file) {
   state.found = false;
   state.follow = null;
   state.cover = cloneCover();
+  state.yTouched = false;
+  state.autoY = false;
+  state.style.y = DEFAULT_STYLE.y;
   syncStyleUI();
   scanOldSubs();
   els.video.src = state.url;
@@ -208,7 +211,7 @@ function setOldNote(text, withButtons) {
 async function scanOldSubs() {
   const id = ++state.scanId;
   setOldNote('Смотрю, нет ли в ролике старых субтитров…', false);
-  let bands = [];
+  let bands = [], free = null;
   try {
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -231,34 +234,30 @@ async function scanOldSubs() {
     }
     v.removeAttribute('src'); v.load();
     bands = detectOldSubs(frames, w, h, dur / N);
+    free = findFreeY(frames, w, h, bands);
   } catch { bands = []; }
   if (id !== state.scanId) return;
-  if (!bands.length) { setOldNote('', false); return; }
+  // Место для новых субтитров: там, где они меньше всего закроют лицо и графику.
+  if (free && !state.yTouched) { state.style.y = free.y; state.autoY = free.sure; }
+  if (!bands.length) { setOldNote('', false); syncStyleUI(); styleChanged(); return; }
   const main = bands.find((b) => b.main) || bands[0];
+  // Рамки запоминаем для ручного блока на вкладке «Стиль», но сами ничего не стираем.
   state.cover.bands = bands.map(({ top, h, w, spans }) => ({ top, h, w, spans: spans.map(([a, e]) => [a * state.scanDur, e * state.scanDur]) }));
   state.cover.sel = bands.indexOf(main);
-  state.cover.mode = 'erase';
-  state.style.y = Math.min(0.92, Math.max(0.08, main.top + main.h / 2));
   state.found = true;
-  // След старых субтитров: заполняем пропуски ближайшим известным положением.
-  const tr = bands.track.slice();
-  let lastY = tr.find((v) => v != null) ?? main.top + main.h / 2;
-  for (let k = 0; k < tr.length; k++) { if (tr[k] == null) tr[k] = lastY; else lastY = tr[k]; }
-  state.follow = { on: true, track: tr, dur: state.scanDur };
   syncStyleUI();
-  coverChanged();
+  styleChanged();
 }
 
 function oldNoteText() {
-  const m = state.cover.mode;
-  if (m === 'off') return 'В ролике уже есть субтитры. Сейчас они остаются, и новые лягут поверх.';
-  const how = m === 'erase' ? 'Я их стираю' : m === 'blur' ? 'Я их размываю' : 'Я закрываю их плашкой';
-  return `В ролике уже есть субтитры. ${how}, а новые ставлю на то же место. Результат виден на видео. Остались следы? Выберите «Закрыть плашкой».`;
+  if (state.cover.mode !== 'off') return 'Старые субтитры убираются способом со вкладки «Стиль». Он может задеть надписи и картинки в кадре, проверьте ролик целиком.';
+  return 'В этом ролике уже есть субтитры. Лучше загрузить версию без них: убрать вшитый текст чисто нельзя, а два текста на экране мешают друг другу.';
 }
 
 els.oldBtns.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-  state.cover.mode = b.dataset.v;
-  syncStyleUI(); coverChanged();
+  if (b.dataset.v === 'new') { if (!state.busy) els.file.click(); return; }
+  state.found = false;
+  setOldNote('', false);
 }));
 
 /** Высота для новых субтитров в момент t, если они идут по следу старых. */
@@ -525,7 +524,7 @@ function buildStyleUI() {
   }
   els.font.addEventListener('change', () => { state.style.font = els.font.value; styleChanged(); });
   els.size.addEventListener('input', () => { state.style.size = els.size.value / 1000; syncStyleUI(); styleChanged(); });
-  els.y.addEventListener('input', () => { if (state.follow) state.follow.on = false; state.style.y = els.y.value / 100; syncStyleUI(); styleChanged(); });
+  els.y.addEventListener('input', () => { if (state.follow) state.follow.on = false; state.yTouched = true; state.autoY = false; state.style.y = els.y.value / 100; syncStyleUI(); styleChanged(); });
   els.words.addEventListener('input', () => {
     state.style.maxWords = Number(els.words.value);
     syncStyleUI(); styleChanged();
@@ -617,7 +616,7 @@ function syncStyleUI() {
   els.strip.checked = s.stripPunct;
   els.anim.checked = s.anim;
   els.sizeV.textContent = String(Math.round(s.size * 1000));
-  els.yV.textContent = state.follow?.on && state.cover.mode !== 'off' ? 'там, где были старые' : s.y < 0.4 ? 'сверху' : s.y > 0.6 ? 'снизу' : 'по центру';
+  els.yV.textContent = state.follow?.on && state.cover.mode !== 'off' ? 'там, где были старые' : state.autoY ? 'свободное место' : s.y < 0.4 ? 'сверху' : s.y > 0.6 ? 'снизу' : 'по центру';
   els.wordsV.textContent = String(s.maxWords);
 }
 
