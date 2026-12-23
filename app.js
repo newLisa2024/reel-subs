@@ -2,6 +2,7 @@ import {
   FONTS, PRESETS, DEFAULT_STYLE, groupWords, fixTimes, setCaptionText,
   findCaption, drawCaption, toSRT, splitAtSilence, cloneCover, coverRect, applyCover, detectOldSubs, fixWords,
 } from './captions.js';
+import { initKit } from './kit.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -130,6 +131,7 @@ function showTab(name) {
   state.dirty = true;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === name));
+  if (name === 'kit') kitUI?.refresh();
 }
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -682,7 +684,8 @@ els.export.addEventListener('click', async () => {
   }
 });
 
-export async function renderVideo(onProgress, caps = state.caps, style = state.style, file = state.file, cover = state.cover) {
+/** trim = { start, end } в секундах вырезает кусок ролика. */
+export async function renderVideo(onProgress, caps = state.caps, style = state.style, file = state.file, cover = state.cover, trim = null) {
   const mbn = await import('./vendor/mediabunny.min.mjs');
   await loadFonts();
   fixTimes(caps);
@@ -702,6 +705,8 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
     format: new mbn.Mp4OutputFormat({ fastStart: 'in-memory' }),
     target: new mbn.BufferTarget(),
   });
+  // При вырезании куска время кадров считается от начала куска, а субтитры размечены по всему ролику.
+  const shift = trim ? trim.start : 0;
   const conversion = await mbn.Conversion.init({
     input, output,
     video: {
@@ -711,12 +716,14 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
       quality: mbn.QUALITY_HIGH,
       processedWidth: W, processedHeight: H,
       process: (sample) => {
+        const t = sample.timestamp + shift;
         sample.draw(ctx, 0, 0, W, H);
-        applyCover(ctx, W, H, cover, sample.timestamp);
-        drawCaption(ctx, W, H, sample.timestamp, caps, style, yAt);
+        applyCover(ctx, W, H, cover, t);
+        drawCaption(ctx, W, H, t, caps, style, yAt);
         return canvas;
       },
     },
+    ...(trim ? { trim } : {}),
   });
   if (!conversion.isValid) {
     const why = conversion.discardedTracks.map((d) => d.reason).join(', ');
@@ -727,5 +734,7 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
   return new Blob([output.target.buffer], { type: 'video/mp4' });
 }
 
+const kitUI = initKit({ state, els, renderVideo, setBusy, setProgress, baseName });
+
 // Для автоматической проверки страницы.
-window.__subs = { state, renderVideo, regroup, showTab, extractAudio, syncStyleUI };
+window.__subs = { state, renderVideo, regroup, showTab, extractAudio, syncStyleUI, kitUI };

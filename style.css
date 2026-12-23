@@ -55,8 +55,8 @@ main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 12px 20
 .frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 .panel { background: var(--card); border-radius: var(--r); padding: 8px; }
-.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--bg); border-radius: 12px; padding: 4px; }
-.tab { font: inherit; font-size: 14px; border: 0; background: transparent; color: var(--mute); padding: 9px 4px; border-radius: 9px; cursor: pointer; white-space: nowrap; }
+.tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; background: var(--bg); border-radius: 12px; padding: 4px; }
+.tab { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--mute); padding: 9px 4px; border-radius: 9px; cursor: pointer; white-space: nowrap; }
 .tab.on { background: var(--card); color: var(--ink); font-weight: 700; }
 .pane { display: none; padding: 16px 10px 10px; }
 .pane.on { display: block; }
@@ -131,3 +131,20 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .chips button { font: inherit; font-size: 12px; color: var(--mute); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
 .chips button:hover { color: var(--warn); border-color: var(--warn); }
 .hint.tiny { font-size: 12px; margin: 8px 0 0; }
+
+/* Набор на неделю */
+.kh { font-size: 16px; margin: 26px 0 10px; }
+.kset { margin: 14px 0 4px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.kset summary { cursor: pointer; color: var(--mute); font-size: 14px; }
+.kset[open] summary { margin-bottom: 12px; }
+input[type=password] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; }
+.kcard { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 0 0 10px; }
+.kcard b { display: block; margin-bottom: 4px; }
+.kcard p { margin: 0 0 8px; }
+.kcard textarea { font-size: 14px; resize: vertical; }
+.krow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.kcopy { margin-top: 8px; }
+.kslides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0 16px; }
+.kslide canvas { width: 100%; height: auto; border-radius: 10px; display: block; margin-bottom: 6px; }
+.kslide input, .kslide textarea { font-size: 13px; padding: 7px 9px; margin-bottom: 6px; resize: vertical; }
+#kitOut textarea { resize: vertical; }
