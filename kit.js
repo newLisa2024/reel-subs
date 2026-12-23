@@ -1,8 +1,8 @@
 // «Набор на неделю»: нарезки, посты и карусель из одного ролика.
 // Видео остаётся в браузере. На сервер уходит только текст с отметками времени.
 
-// Адрес сервера по умолчанию. Пока сервера нет, его можно вписать в настройках на вкладке.
-export const DEFAULT_SERVER = '';
+// Адрес сервера по умолчанию. Другой адрес можно вписать в настройках на вкладке.
+export const DEFAULT_SERVER = 'https://reel-week-elenal777.waw0.amvera.tech';
 
 const LS = { url: 'kit-url', key: 'kit-key', theme: 'kit-theme' };
 const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
