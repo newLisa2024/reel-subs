@@ -1,6 +1,6 @@
 import {
   FONTS, PRESETS, DEFAULT_STYLE, groupWords, fixTimes, setCaptionText,
-  findCaption, drawCaption, toSRT, splitAtSilence, DEFAULT_COVER, coverRect, applyCover,
+  findCaption, drawCaption, toSRT, splitAtSilence, cloneCover, coverRect, applyCover, detectOldSubs, fixWords,
 } from './captions.js';
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,8 @@ const els = {
   noText: $('noText'), caps: $('caps'),
   presets: $('presets'), font: $('font'), size: $('size'), y: $('y'), words: $('words'),
   color: $('color'), accent: $('accent'), upper: $('upper'), strip: $('strip'), anim: $('anim'),
+  oldNote: $('oldNote'), oldBtns: $('oldBtns'), bands: $('bands'),
+  fixBox: $('fixBox'), fixFrom: $('fixFrom'), fixTo: $('fixTo'), fixAdd: $('fixAdd'), fixList: $('fixList'),
   cover: $('cover'), coverOpts: $('coverOpts'), cTop: $('cTop'), cH: $('cH'), cW: $('cW'), cLevel: $('cLevel'), cLevelBox: $('cLevelBox'), cHere: $('cHere'),
   sizeV: $('sizeV'), yV: $('yV'), wordsV: $('wordsV'),
   export: $('export'), expProgress: $('expProgress'), expError: $('expError'),
@@ -26,7 +28,9 @@ const state = {
   words: [],          // слова после распознавания, как есть
   caps: [],           // субтитры на экране
   style: loadStyle(),
-  cover: { ...DEFAULT_COVER },
+  cover: cloneCover(),
+  fixes: loadFixes(),
+  scanId: 0,
   tab: 'speech',
   modelKey: 'best',
   busy: false,
@@ -41,6 +45,15 @@ function loadStyle() {
     if (s && PRESETS[s.preset] && FONTS[s.font]) return { ...DEFAULT_STYLE, ...s };
   } catch { /* ничего */ }
   return { ...DEFAULT_STYLE };
+}
+function loadFixes() {
+  try {
+    const f = JSON.parse(localStorage.getItem('subs-fixes') || '[]');
+    return Array.isArray(f) ? f.filter((x) => x && typeof x.from === 'string' && typeof x.to === 'string').slice(0, 200) : [];
+  } catch { return []; }
+}
+function saveFixes() {
+  try { localStorage.setItem('subs-fixes', JSON.stringify(state.fixes)); } catch { /* ничего */ }
 }
 function saveStyle() {
   try { localStorage.setItem('subs-style', JSON.stringify(state.style)); } catch { /* ничего */ }
@@ -79,8 +92,11 @@ function openFile(file) {
   state.url = URL.createObjectURL(file);
   state.words = [];
   state.caps = [];
-  state.cover = { ...DEFAULT_COVER };
+  state.found = false;
+  state.follow = null;
+  state.cover = cloneCover();
   syncStyleUI();
+  scanOldSubs();
   els.video.src = state.url;
   els.drop.hidden = true;
   els.editor.hidden = false;
@@ -134,7 +150,7 @@ function tick() {
     const W = els.overlay.width, H = els.overlay.height;
     octx.clearRect(0, 0, W, H);
     drawCoverPreview(W, H);
-    if (state.caps.length) drawCaption(octx, W, H, t, state.caps, state.style);
+    if (state.caps.length) drawCaption(octx, W, H, t, state.caps, state.style, yAtFn());
     else drawCaption(octx, W, H, 1, DEMO, { ...state.style, anim: false });
     markCurrent(t);
   }
@@ -142,24 +158,112 @@ function tick() {
 }
 requestAnimationFrame(tick);
 
-/** Показывает на предпросмотре, как будет убран старый текст, и рамку области. */
+/** Показывает на предпросмотре, как будет убран старый текст, и рамки областей. */
 function drawCoverPreview(W, H) {
   const c = state.cover;
   if (c.mode === 'off') return;
-  const { x, y, w, h } = coverRect(W, H, c);
   if (c.mode !== 'box' && els.video.readyState >= 2 && els.video.videoWidth) {
     const kx = els.video.videoWidth / W, ky = els.video.videoHeight / H;
-    try { octx.drawImage(els.video, x * kx, y * ky, w * kx, h * ky, x, y, w, h); } catch { return; }
+    for (const band of c.bands) {
+      const { x, y, w, h } = coverRect(W, H, band);
+      try { octx.drawImage(els.video, x * kx, y * ky, w * kx, h * ky, x, y, w, h); } catch { return; }
+    }
   }
-  applyCover(octx, W, H, c);
+  applyCover(octx, W, H, c, els.video.currentTime || 0);
   if (state.tab === 'style' && els.video.paused) {
-    octx.save();
-    octx.strokeStyle = '#c8ff4d';
-    octx.lineWidth = Math.max(2, W / 300);
-    octx.setLineDash([W / 60, W / 90]);
-    octx.strokeRect(x, y, w, h);
-    octx.restore();
+    c.bands.forEach((band, i) => {
+      const { x, y, w, h } = coverRect(W, H, band);
+      octx.save();
+      octx.strokeStyle = i === c.sel ? '#c8ff4d' : 'rgba(255,255,255,0.6)';
+      octx.lineWidth = Math.max(2, W / 300);
+      octx.setLineDash([W / 60, W / 90]);
+      octx.strokeRect(x, y, w, h);
+      octx.restore();
+    });
   }
+}
+
+// ---------- Поиск старых субтитров в ролике ----------
+
+function seekTo(v, t) {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = () => { if (!done) { done = true; v.removeEventListener('seeked', fin); resolve(); } };
+    v.addEventListener('seeked', fin);
+    setTimeout(fin, 2500);
+    v.currentTime = t;
+  });
+}
+
+function setOldNote(text, withButtons) {
+  els.oldNote.hidden = !text;
+  els.oldNote.classList.toggle('quiet', !withButtons);
+  els.oldNote.querySelector('p').textContent = text || '';
+  els.oldBtns.hidden = !withButtons;
+  els.oldBtns.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.cover.mode));
+}
+
+async function scanOldSubs() {
+  const id = ++state.scanId;
+  setOldNote('Смотрю, нет ли в ролике старых субтитров…', false);
+  let bands = [];
+  try {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.src = state.url;
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video')); setTimeout(() => rej(new Error('timeout')), 15000); });
+    const dur = v.duration;
+    state.scanDur = dur;
+    if (!isFinite(dur) || dur < 2 || !v.videoWidth) throw new Error('short');
+    const w = 360, h = Math.max(64, Math.round(360 * v.videoHeight / v.videoWidth));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    const N = Math.max(12, Math.min(60, Math.round(dur * 2)));
+    const frames = [];
+    for (let k = 0; k < N; k++) {
+      await seekTo(v, (k + 0.5) * dur / N);
+      if (id !== state.scanId) return;
+      cx.drawImage(v, 0, 0, w, h);
+      frames.push(cx.getImageData(0, 0, w, h).data);
+    }
+    v.removeAttribute('src'); v.load();
+    bands = detectOldSubs(frames, w, h, dur / N);
+  } catch { bands = []; }
+  if (id !== state.scanId) return;
+  if (!bands.length) { setOldNote('', false); return; }
+  const main = bands.find((b) => b.main) || bands[0];
+  state.cover.bands = bands.map(({ top, h, w, spans }) => ({ top, h, w, spans: spans.map(([a, e]) => [a * state.scanDur, e * state.scanDur]) }));
+  state.cover.sel = bands.indexOf(main);
+  state.cover.mode = 'erase';
+  state.style.y = Math.min(0.92, Math.max(0.08, main.top + main.h / 2));
+  state.found = true;
+  // След старых субтитров: заполняем пропуски ближайшим известным положением.
+  const tr = bands.track.slice();
+  let lastY = tr.find((v) => v != null) ?? main.top + main.h / 2;
+  for (let k = 0; k < tr.length; k++) { if (tr[k] == null) tr[k] = lastY; else lastY = tr[k]; }
+  state.follow = { on: true, track: tr, dur: state.scanDur };
+  syncStyleUI();
+  coverChanged();
+}
+
+function oldNoteText() {
+  const m = state.cover.mode;
+  if (m === 'off') return 'В ролике уже есть субтитры. Сейчас они остаются, и новые лягут поверх.';
+  const how = m === 'erase' ? 'Я их стираю' : m === 'blur' ? 'Я их размываю' : 'Я закрываю их плашкой';
+  return `В ролике уже есть субтитры. ${how}, а новые ставлю на то же место. Результат виден на видео. Остались следы? Выберите «Закрыть плашкой».`;
+}
+
+els.oldBtns.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  state.cover.mode = b.dataset.v;
+  syncStyleUI(); coverChanged();
+}));
+
+/** Высота для новых субтитров в момент t, если они идут по следу старых. */
+function yAtFn() {
+  const f = state.follow;
+  if (!f || !f.on || state.cover.mode === 'off') return null;
+  return (t) => f.track[Math.max(0, Math.min(f.track.length - 1, Math.floor(t / f.dur * f.track.length)))];
 }
 
 let nowEl = null;
@@ -264,6 +368,7 @@ els.run.addEventListener('click', async () => {
     const segments = splitAtSilence(audio);
     const words = await recognize(audio, segments);
     if (!words.length) throw new Error('Речь не нашлась. Проверьте язык и попробуйте качество «Точно».');
+    fixWords(words, state.fixes);
     state.words = words;
     regroup();
     setProgress(els.asrProgress, 1, `Готово: ${words.length} слов. Проверьте текст на второй вкладке.`);
@@ -327,10 +432,37 @@ function fmt(t) {
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 }
 
+function renderFixes() {
+  els.fixList.textContent = '';
+  state.fixes.forEach((f, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `${f.from} → ${f.to} ✕`;
+    b.title = 'Убрать эту замену';
+    b.addEventListener('click', () => { state.fixes.splice(i, 1); saveFixes(); renderFixes(); });
+    els.fixList.append(b);
+  });
+}
+
+els.fixAdd.addEventListener('click', () => {
+  const from = els.fixFrom.value.trim(), to = els.fixTo.value.trim();
+  if (!from || !to || /\s/.test(from)) { els.fixFrom.focus(); return; }
+  state.fixes = state.fixes.filter((f) => f.from.toLowerCase() !== from.toLowerCase());
+  state.fixes.push({ from, to });
+  saveFixes();
+  for (const cap of state.caps) fixWords(cap.words, [{ from, to }]);
+  els.fixFrom.value = ''; els.fixTo.value = '';
+  renderFixes(); renderCaps();
+  state.dirty = true;
+  clearResult();
+});
+renderFixes();
+
 function renderCaps() {
   nowEl = null;
   els.caps.textContent = '';
   els.noText.hidden = state.caps.length > 0;
+  els.fixBox.hidden = state.caps.length === 0;
   const frag = document.createDocumentFragment();
   state.caps.forEach((cap) => {
     const row = document.createElement('div');
@@ -391,7 +523,7 @@ function buildStyleUI() {
   }
   els.font.addEventListener('change', () => { state.style.font = els.font.value; styleChanged(); });
   els.size.addEventListener('input', () => { state.style.size = els.size.value / 1000; syncStyleUI(); styleChanged(); });
-  els.y.addEventListener('input', () => { state.style.y = els.y.value / 100; syncStyleUI(); styleChanged(); });
+  els.y.addEventListener('input', () => { if (state.follow) state.follow.on = false; state.style.y = els.y.value / 100; syncStyleUI(); styleChanged(); });
   els.words.addEventListener('input', () => {
     state.style.maxWords = Number(els.words.value);
     syncStyleUI(); styleChanged();
@@ -408,15 +540,49 @@ function buildStyleUI() {
     if (was === 'off' && state.cover.mode !== 'off') els.video.pause();
     syncStyleUI(); coverChanged();
   }));
-  els.cTop.addEventListener('input', () => { state.cover.top = els.cTop.value / 100; coverChanged(); });
-  els.cH.addEventListener('input', () => { state.cover.h = els.cH.value / 100; coverChanged(); });
-  els.cW.addEventListener('input', () => { state.cover.w = els.cW.value / 100; coverChanged(); });
+  const band = () => state.cover.bands[state.cover.sel] || state.cover.bands[0];
+  els.cTop.addEventListener('input', () => { band().top = els.cTop.value / 100; delete band().spans; coverChanged(); });
+  els.cH.addEventListener('input', () => { band().h = els.cH.value / 100; delete band().spans; coverChanged(); });
+  els.cW.addEventListener('input', () => { band().w = els.cW.value / 100; coverChanged(); });
   els.cLevel.addEventListener('input', () => { state.cover.level = els.cLevel.value / 100; coverChanged(); });
   els.cHere.addEventListener('click', () => {
-    state.style.y = Math.min(0.92, Math.max(0.08, state.cover.top + state.cover.h / 2));
+    if (state.follow) state.follow.on = false;
+    state.style.y = Math.min(0.92, Math.max(0.08, band().top + band().h / 2));
     syncStyleUI(); styleChanged();
   });
   syncStyleUI();
+}
+
+function renderBands() {
+  const c = state.cover;
+  els.bands.textContent = '';
+  c.bands.forEach((_, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `Рамка ${i + 1}`;
+    b.classList.toggle('on', i === c.sel);
+    b.addEventListener('click', () => { c.sel = i; syncStyleUI(); state.dirty = true; });
+    els.bands.append(b);
+  });
+  if (c.bands.length < 3) {
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.textContent = '+ ещё рамка';
+    add.addEventListener('click', () => {
+      const last = c.bands[c.bands.length - 1];
+      c.bands.push({ top: last.top > 0.5 ? 0.2 : 0.7, h: 0.08, w: last.w });
+      c.sel = c.bands.length - 1;
+      syncStyleUI(); coverChanged();
+    });
+    els.bands.append(add);
+  }
+  if (c.bands.length > 1) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Убрать рамку';
+    del.addEventListener('click', () => { c.bands.splice(c.sel, 1); c.sel = 0; syncStyleUI(); coverChanged(); });
+    els.bands.append(del);
+  }
 }
 
 function coverChanged() {
@@ -429,9 +595,13 @@ function syncStyleUI() {
   els.cover.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === c.mode));
   els.coverOpts.hidden = c.mode === 'off';
   els.cLevelBox.hidden = c.mode !== 'erase';
-  els.cTop.value = Math.round(c.top * 100);
-  els.cH.value = Math.round(c.h * 100);
-  els.cW.value = Math.round(c.w * 100);
+  if (c.sel >= c.bands.length) c.sel = 0;
+  const bd = c.bands[c.sel];
+  els.cTop.value = Math.round(bd.top * 100);
+  els.cH.value = Math.round(bd.h * 100);
+  els.cW.value = Math.round(bd.w * 100);
+  renderBands();
+  if (state.found) setOldNote(oldNoteText(), true);
   els.cLevel.value = Math.round(c.level * 100);
   const s = state.style;
   els.presets.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.key === s.preset));
@@ -445,7 +615,7 @@ function syncStyleUI() {
   els.strip.checked = s.stripPunct;
   els.anim.checked = s.anim;
   els.sizeV.textContent = String(Math.round(s.size * 1000));
-  els.yV.textContent = s.y < 0.4 ? 'сверху' : s.y > 0.6 ? 'снизу' : 'по центру';
+  els.yV.textContent = state.follow?.on && state.cover.mode !== 'off' ? 'там, где были старые' : s.y < 0.4 ? 'сверху' : s.y > 0.6 ? 'снизу' : 'по центру';
   els.wordsV.textContent = String(s.maxWords);
 }
 
@@ -516,6 +686,7 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
   const mbn = await import('./vendor/mediabunny.min.mjs');
   await loadFonts();
   fixTimes(caps);
+  const yAt = yAtFn();
   const input = new mbn.Input({ source: new mbn.BlobSource(file), formats: mbn.ALL_FORMATS });
   const vtrack = await input.getPrimaryVideoTrack();
   if (!vtrack) throw new Error('В файле нет видео.');
@@ -541,8 +712,8 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
       processedWidth: W, processedHeight: H,
       process: (sample) => {
         sample.draw(ctx, 0, 0, W, H);
-        applyCover(ctx, W, H, cover);
-        drawCaption(ctx, W, H, sample.timestamp, caps, style);
+        applyCover(ctx, W, H, cover, sample.timestamp);
+        drawCaption(ctx, W, H, sample.timestamp, caps, style, yAt);
         return canvas;
       },
     },
@@ -557,4 +728,4 @@ export async function renderVideo(onProgress, caps = state.caps, style = state.s
 }
 
 // Для автоматической проверки страницы.
-window.__subs = { state, renderVideo, regroup, showTab, extractAudio };
+window.__subs = { state, renderVideo, regroup, showTab, extractAudio, syncStyleUI };

@@ -123,7 +123,7 @@ function fontString(style, px) {
  * Рисует субтитр для момента времени t. Ничего не делает, если в этот момент текста нет.
  * ctx может быть обычным или Offscreen-контекстом.
  */
-export function drawCaption(ctx, W, H, t, caps, style) {
+export function drawCaption(ctx, W, H, t, caps, style, yAt = null) {
   const cap = findCaption(caps, t);
   if (!cap) return false;
   const items = cap.words
@@ -165,7 +165,7 @@ export function drawCaption(ctx, W, H, t, caps, style) {
   const lineH = px * 1.22;
   const blockH = lineH * lines.length;
   const blockW = Math.max(...lines.map((l) => l.width));
-  let cy = style.y * H;
+  let cy = (yAt ? yAt((cap.start + cap.end) / 2) : style.y) * H;
   cy = Math.max(blockH / 2 + px * 0.4, Math.min(H - blockH / 2 - px * 0.4, cy));
   const cx = W / 2;
 
@@ -281,13 +281,17 @@ export function splitAtSilence(audio, sr = 16000, maxLen = 28, minLen = 16) {
 
 // ---------- Старые субтитры, вшитые в ролик ----------
 
-export const DEFAULT_COVER = { mode: 'off', top: 0.62, h: 0.12, w: 0.9, level: 0.5 };
+export const DEFAULT_COVER = { mode: 'off', level: 0.5, sel: 0, bands: [{ top: 0.62, h: 0.12, w: 0.9 }] };
 
-export function coverRect(W, H, c) {
-  const w = Math.round(W * c.w);
+export function cloneCover(c = DEFAULT_COVER) {
+  return { mode: c.mode, level: c.level, sel: c.sel, bands: c.bands.map((b) => ({ ...b, spans: b.spans ? b.spans.map((x) => x.slice()) : undefined })) };
+}
+
+export function coverRect(W, H, band) {
+  const w = Math.round(W * band.w);
   const x = Math.round((W - w) / 2);
-  const y = Math.min(H - 4, Math.round(H * c.top));
-  const h = Math.min(Math.round(H * c.h), H - y);
+  const y = Math.max(0, Math.min(H - 4, Math.round(H * band.top)));
+  const h = Math.min(Math.round(H * band.h), H - y);
   return { x, y, w, h };
 }
 
@@ -299,78 +303,132 @@ function getTmp(w, h) {
 }
 
 /**
- * Убирает старые субтитры в выбранной области кадра. В ctx уже должен быть нарисован кадр.
- * erase: находит светлые буквы и закрашивает их цветом соседних точек;
+ * Убирает старые субтитры в выбранных областях кадра. В ctx уже должен быть нарисован кадр.
+ * erase: находит светлые тонкие буквы и закрашивает их цветом соседних точек;
  * blur: размывает область; box: закрывает тёмной плашкой.
  */
-export function applyCover(ctx, W, H, c) {
+export function applyCover(ctx, W, H, c, t = null) {
   if (!c || c.mode === 'off') return;
-  const { x, y, w, h } = coverRect(W, H, c);
-  if (w < 8 || h < 8) return;
-  if (c.mode === 'box') {
-    ctx.save();
-    ctx.fillStyle = '#101014';
-    roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.2);
-    ctx.fill();
-    ctx.restore();
-  } else if (c.mode === 'blur') {
-    const sw = Math.max(2, Math.round(w / 40)), sh = Math.max(2, Math.round(h / 40));
-    const tmp = getTmp(sw, sh);
-    const t = tmp.getContext('2d');
-    t.imageSmoothingEnabled = true;
-    t.drawImage(ctx.canvas, x, y, w, h, 0, 0, sw, sh);
-    ctx.save();
-    roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.2);
-    ctx.clip();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
-    ctx.restore();
-  } else if (c.mode === 'erase') {
-    const img = ctx.getImageData(x, y, w, h);
-    eraseText(img.data, w, h, c.level, Math.max(2, Math.round(W * 0.006)));
-    ctx.putImageData(img, x, y);
+  for (const band of c.bands) {
+    // У найденной автоматически области есть отрезки времени (в секундах), когда в ней идут субтитры.
+    if (t != null && band.spans && !band.spans.some(([a, e]) => t >= a && t <= e)) continue;
+    const { x, y, w, h } = coverRect(W, H, band);
+    if (w < 8 || h < 8) continue;
+    if (c.mode === 'box') {
+      ctx.save();
+      ctx.fillStyle = '#101014';
+      roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.2);
+      ctx.fill();
+      ctx.restore();
+    } else if (c.mode === 'blur') {
+      const sw = Math.max(2, Math.round(w / 40)), sh = Math.max(2, Math.round(h / 40));
+      const tmp = getTmp(sw, sh);
+      const t = tmp.getContext('2d');
+      t.imageSmoothingEnabled = true;
+      t.drawImage(ctx.canvas, x, y, w, h, 0, 0, sw, sh);
+      ctx.save();
+      roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.2);
+      ctx.clip();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
+      ctx.restore();
+    } else if (c.mode === 'erase') {
+      // Берём кадр с запасом сверху и снизу: буквы ищем только в рамке, а запас нужен,
+      // чтобы закрасить подложку целиком и взять цвет фона вокруг неё.
+      const m = Math.round(H * 0.03);
+      const ya = Math.max(0, y - m), yb = Math.min(H, y + h + m);
+      const img = ctx.getImageData(x, ya, w, yb - ya);
+      eraseText(img.data, w, yb - ya, c.level, Math.max(2, Math.round(W * 0.006)), Math.max(2, Math.round(W * 0.009)), y - ya, y - ya + h);
+      ctx.putImageData(img, x, ya);
+    }
   }
 }
 
 let buf = null;
 function buffers(n) {
   if (!buf || buf.n !== n) {
-    buf = { n, mask: new Uint8Array(n), m2: new Uint8Array(n), L: new Int32Array(n), R: new Int32Array(n), U: new Int32Array(n), D: new Int32Array(n), copy: new Uint8ClampedArray(n * 4) };
+    buf = { n, mask: new Uint8Array(n), m2: new Uint8Array(n), m3: new Uint8Array(n), L: new Int32Array(n), R: new Int32Array(n), U: new Int32Array(n), D: new Int32Array(n), copy: new Uint8ClampedArray(n * 4) };
   }
   return buf;
 }
 
-/** Закрашивает светлый текст в области. d: RGBA, level 0..1: насколько смело считать точку буквой. */
-export function eraseText(d, w, h, level = 0.5, rad = 4) {
+/** dst = точки, у которых в окне ±r по обеим осям есть (grow) или все (shrink) точки src. tmp: рабочий массив. */
+function morph(src, dst, tmp, w, h, r, grow) {
+  // Для сжатия считаем край области «светлым», чтобы большое белое пятно у границы не стало «буквой».
+  const hit = grow ? 1 : 0;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let last = -1e9;
+    for (let x = 0; x < w; x++) { if (src[row + x] === hit) last = x; tmp[row + x] = x - last <= r ? 1 : 0; }
+    last = 1e9;
+    for (let x = w - 1; x >= 0; x--) { if (src[row + x] === hit) last = x; if (last - x <= r) tmp[row + x] = 1; }
+  }
+  for (let x = 0; x < w; x++) {
+    let last = -1e9;
+    for (let y = 0; y < h; y++) { const i = y * w + x; if (tmp[i]) last = y; dst[i] = y - last <= r ? 1 : 0; }
+    last = 1e9;
+    for (let y = h - 1; y >= 0; y--) { const i = y * w + x; if (tmp[i]) last = y; if (last - y <= r) dst[i] = 1; }
+  }
+  // Сейчас в dst отмечены точки рядом с hit. Для сжатия это «рядом с тёмным», значит переворачиваем.
+  if (!grow) for (let i = 0, n = w * h; i < n; i++) dst[i] = dst[i] ? 0 : 1;
+}
+
+let scratch = null;
+function getScratch(n) {
+  if (!scratch || scratch.n !== n) scratch = { n, big: new Uint8Array(n), dark: new Uint8Array(n), tmp: new Uint8Array(n) };
+  return scratch;
+}
+
+/**
+ * Отмечает в mask точки, похожие на буквы субтитров: светлые, тонкие и рядом с тёмным.
+ * Большие светлые пятна (белая футболка, карточка, фон) и всё, что с ними слито
+ * (например, просветы между тёмными буквами на белом), буквами не считаются.
+ * stroke: наибольшая половина толщины штриха буквы в точках.
+ */
+export function textMask(d, w, h, level, stroke, mask) {
   const n = w * h;
-  const { mask, m2, L, R, U, D, copy } = buffers(n);
-  const thr = 235 - level * 110;
-  const spread = 50 + level * 50;
+  const { big, dark, tmp } = getScratch(n);
+  const thr = 235 - level * 90;
+  const darkThr = thr - 75;
   let any = 0;
   for (let i = 0, p = 0; i < n; i++, p += 4) {
-    const r = d[p], g = d[p + 1], b = d[p + 2];
-    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-    const on = mn >= thr && mx - mn < spread ? 1 : 0;
+    const l = d[p] * 0.299 + d[p + 1] * 0.587 + d[p + 2] * 0.114;
+    const on = l >= thr ? 1 : 0;
     mask[i] = on;
+    dark[i] = l < darkThr ? 1 : 0;
     any |= on;
   }
-  if (!any) return;
-
-  // Расширяем маску, чтобы захватить тень и обводку букв.
-  for (let yy = 0; yy < h; yy++) {
-    const row = yy * w;
-    let last = -1e9;
-    for (let xx = 0; xx < w; xx++) { if (mask[row + xx]) last = xx; m2[row + xx] = xx - last <= rad ? 1 : 0; }
-    last = 1e9;
-    for (let xx = w - 1; xx >= 0; xx--) { if (mask[row + xx]) last = xx; if (last - xx <= rad) m2[row + xx] = 1; }
+  if (!any) return false;
+  morph(mask, big, tmp, w, h, stroke, false);     // сердцевины больших пятен
+  morph(big, big, tmp, w, h, stroke + 1, true);   // большие пятна целиком
+  // Всё светлое, что касается большого пятна, тоже не буквы.
+  for (let i = 0; i < n; i++) big[i] &= mask[i];
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < n; i++) if (mask[i] && !big[i] && ((i % w && big[i - 1]) || (i >= w && big[i - w]))) big[i] = 1;
+    for (let i = n - 1; i >= 0; i--) if (mask[i] && !big[i] && (((i + 1) % w && big[i + 1]) || (i + w < n && big[i + w]))) big[i] = 1;
   }
-  for (let xx = 0; xx < w; xx++) {
-    let last = -1e9;
-    for (let yy = 0; yy < h; yy++) { const i = yy * w + xx; if (m2[i]) last = yy; mask[i] = yy - last <= rad ? 1 : 0; }
-    last = 1e9;
-    for (let yy = h - 1; yy >= 0; yy--) { const i = yy * w + xx; if (m2[i]) last = yy; if (last - yy <= rad) mask[i] = 1; }
+  morph(dark, dark, tmp, w, h, stroke + 2, true); // рядом есть тёмное: обводка, тень или тёмный фон
+  any = 0;
+  for (let i = 0; i < n; i++) { mask[i] = mask[i] && !big[i] && dark[i] ? 1 : 0; any |= mask[i]; }
+  return !!any;
+}
+
+/** Закрашивает светлый текст в области. d: RGBA, level 0..1: насколько смело считать точку буквой. */
+export function eraseText(d, w, h, level = 0.5, rad = 4, stroke = 8, rowA = 0, rowB = h) {
+  const n = w * h;
+  const { mask, m2, m3, L, R, U, D, copy } = buffers(n);
+  if (!textMask(d, w, h, level, stroke, m2)) return;
+  if (rowA > 0) m2.fill(0, 0, rowA * w);
+  if (rowB < h) m2.fill(0, rowB * w);
+  // Расширяем маску, чтобы захватить тень и обводку букв.
+  morph(m2, mask, m3, w, h, rad, true);
+  if (!liftPlate(d, w, h, m2, mask, copy) && !coverPlate(d, w, h, m2, mask)) {
+    // Подложки нет. Тёмная обводка и тень букв бывают шире: добираем тёмные точки рядом с буквами.
+    morph(m2, m3, L, w, h, rad * 2 + 2, true);
+    for (let i = 0, p = 0; i < n; i++, p += 4) if (m3[i] && !mask[i] && d[p] * 0.299 + d[p + 1] * 0.587 + d[p + 2] * 0.114 < 70) mask[i] = 1;
+    morph(mask, m3, L, w, h, 2, true);
+    mask.set(m3);
   }
 
   // Для каждой точки буквы ищем ближайшие чистые точки слева, справа, сверху и снизу.
@@ -414,4 +472,411 @@ export function eraseText(d, w, h, level = 0.5, rad = 4) {
       d[p] = r / c; d[p + 1] = g / c; d[p + 2] = b / c;
     }
   }
+}
+
+/**
+ * Полупрозрачная тёмная подложка под субтитром: сквозь неё виден кадр, только темнее.
+ * Находим её верхний и нижний край, по точкам над и под краем вычисляем, насколько она затемняет,
+ * и возвращаем яркость обратно. Буквы потом закрашиваются по соседним, уже восстановленным точкам.
+ * Возвращает true, если подложка найдена и снята.
+ */
+function liftPlate(d, w, h, text, mask, tmp) {
+  const rowCnt = new Uint16Array(h);
+  let maxRow = 0;
+  for (let y = 0; y < h; y++) { let c = 0; for (let x = 0, row = y * w; x < w; x++) c += text[row + x]; rowCnt[y] = c; if (c > maxRow) maxRow = c; }
+  if (maxRow < 8) return false;
+  let y0 = 0, y1 = h - 1;
+  while (y0 < h && rowCnt[y0] < maxRow * 0.35) y0++;
+  while (y1 > y0 && rowCnt[y1] < maxRow * 0.35) y1--;
+  const th = y1 - y0 + 1;
+  if (th < 8) return false;
+  let x0 = w, x1 = -1;
+  for (let y = y0; y <= y1; y++) for (let x = 0, row = y * w; x < w; x++) if (text[row + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+  if (x1 - x0 < th) return false;
+
+  const lum = (i) => d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+  // Край подложки это ровная горизонтальная линия: сразу под ней (над ней) почти все столбцы
+  // резко темнее, чем снаружи. Ищем такую строку выше и ниже букв.
+  const colAvg = (ya, x) => {
+    let v = 0;
+    for (let k = 0; k < 3; k++) { const i = (ya + k) * w + x; if (mask[i]) return -1; v += lum(i); }
+    return v / 3;
+  };
+  const edgeScore = (rowOut, rowIn) => {
+    let seen = 0, hit = 0;
+    for (let x = x0; x <= x1; x += 2) {
+      const o = colAvg(rowOut, x), i = colAvg(rowIn, x);
+      if (o < 45 || i < 0) continue;
+      seen++;
+      if (i < o * 0.62) hit++;
+    }
+    return seen >= (x1 - x0) * 0.1 ? hit / seen : 0;
+  };
+  const reach = Math.round(th * 1.2);
+  let top = -1, bot = -1, best = 0.7;
+  const mid = (y0 + y1) >> 1;
+  for (let y = mid; y >= Math.max(6, y0 - reach); y--) { const sc = edgeScore(y - 4, y + 1); if (sc > best) { best = sc; top = y; } }
+  best = 0.7;
+  for (let y = mid; y <= Math.min(h - 7, y1 + reach); y++) { const sc = edgeScore(y + 2, y - 3); if (sc > best) { best = sc; bot = y; } }
+  if (top < 0 || bot < 0) return false;
+
+  // Точки над/под краем (снаружи) и сразу за краем (внутри) по каждому столбцу.
+  const edges = [[top - 5, top + 2], [bot + 3, bot - 4]];
+  const fit = [0, 1, 2].map(() => ({ n: 0, so: 0, si: 0, soo: 0, soi: 0, sii: 0 }));
+  const O = new Float32Array(w * 2), I = new Float32Array(w * 2);
+  for (let e = 0; e < 2; e++) {
+    const [ro, ri] = edges[e];
+    for (let x = 0; x < w; x++) {
+      let bad = false;
+      const o = [0, 0, 0], in_ = [0, 0, 0];
+      for (let k = 0; k < 3; k++) {
+        const io = (ro + k) * w + x, ii = (ri + k) * w + x;
+        if (mask[io] || mask[ii]) { bad = true; break; }
+        for (let c = 0; c < 3; c++) { o[c] += d[io * 4 + c] / 3; in_[c] += d[ii * 4 + c] / 3; }
+      }
+      O[e * w + x] = bad ? -1 : o[0] * 0.299 + o[1] * 0.587 + o[2] * 0.114;
+      I[e * w + x] = bad ? -1 : in_[0] * 0.299 + in_[1] * 0.587 + in_[2] * 0.114;
+      if (bad || x < x0 || x > x1) continue;
+      for (let c = 0; c < 3; c++) { const f = fit[c]; f.n++; f.so += o[c]; f.si += in_[c]; f.soo += o[c] * o[c]; f.soi += o[c] * in_[c]; f.sii += in_[c] * in_[c]; }
+    }
+  }
+  const sl = [], ic = [];
+  for (const f of fit) {
+    if (f.n < 40) return false;
+    const vo = f.soo - f.so * f.so / f.n, vi = f.sii - f.si * f.si / f.n, cov = f.soi - f.so * f.si / f.n;
+    if (vo / f.n < 100) return false;            // фон над краем слишком ровный, затемнение не измерить
+    const s = cov / vo;
+    if (!(s > 0.08 && s < 0.85) || cov * cov / (vo * vi + 1e-6) < 0.5) return false;
+    sl.push(s); ic.push((f.si - s * f.so) / f.n);
+  }
+  const sLum = sl[0] * 0.299 + sl[1] * 0.587 + sl[2] * 0.114, qLum = ic[0] * 0.299 + ic[1] * 0.587 + ic[2] * 0.114;
+
+  // По ширине: столбец под подложкой, если его точки внутри объясняются затемнением.
+  const inside = new Int8Array(w);
+  for (let x = 0; x < w; x++) {
+    let vote = 0;
+    for (let e = 0; e < 2; e++) {
+      const o = O[e * w + x], i = I[e * w + x];
+      if (o < 0) continue;
+      const ep = Math.abs(i - (sLum * o + qLum)), en = Math.abs(i - o);
+      vote += ep + 4 < en ? 1 : en + 4 < ep ? -1 : 0;
+    }
+    inside[x] = vote;
+  }
+  let xa = x0, xb = x1;
+  for (let x = x0 - 1, miss = 0; x >= 0 && miss < 8; x--) { if (inside[x] < 0) miss++; else { miss = 0; xa = x; } }
+  for (let x = x1 + 1, miss = 0; x < w && miss < 8; x++) { if (inside[x] < 0) miss++; else { miss = 0; xb = x; } }
+
+  for (let y = top + 2; y <= bot - 2; y++) {
+    for (let x = xa; x <= xb; x++) {
+      const i = y * w + x;
+      if (mask[i]) continue;
+      for (let c = 0; c < 3; c++) d[i * 4 + c] = (d[i * 4 + c] - ic[c]) / sl[c];
+    }
+  }
+  // Подгоняем каждый столбец так, чтобы у верхнего и нижнего края он совпал с кадром снаружи:
+  // это убирает остаточный «призрак» подложки на ровном фоне.
+  const span = bot - top;
+  const dT = new Float32Array((xb - xa + 1) * 3), dB = new Float32Array((xb - xa + 1) * 3);
+  const lastT = [0, 0, 0], lastB = [0, 0, 0];
+  for (let x = xa; x <= xb; x++) {
+    for (let e = 0; e < 2; e++) {
+      const ro = e ? bot + 3 : top - 5, ri = e ? bot - 4 : top + 2;
+      let bad = false;
+      const df = [0, 0, 0];
+      for (let k = 0; k < 3 && !bad; k++) {
+        const io = (ro + k) * w + x, ii = (ri + k) * w + x;
+        if (mask[io] || mask[ii]) bad = true;
+        else for (let c = 0; c < 3; c++) df[c] += (d[io * 4 + c] - d[ii * 4 + c]) / 3;
+      }
+      const last = e ? lastB : lastT, arr = e ? dB : dT;
+      for (let c = 0; c < 3; c++) { if (!bad) last[c] = df[c]; arr[(x - xa) * 3 + c] = last[c]; }
+    }
+  }
+  const smooth = (arr) => {
+    const out = new Float32Array(arr.length), nx = arr.length / 3, r = 4;
+    for (let c = 0; c < 3; c++) for (let x = 0; x < nx; x++) {
+      let sum = 0, k = 0;
+      for (let j = Math.max(0, x - r); j <= Math.min(nx - 1, x + r); j++) { sum += arr[j * 3 + c]; k++; }
+      out[x * 3 + c] = sum / k;
+    }
+    return out;
+  };
+  const sT = smooth(dT), sB = smooth(dB);
+  for (let y = top + 2; y <= bot - 2; y++) {
+    const f = (y - top) / span;
+    for (let x = xa; x <= xb; x++) {
+      const i = y * w + x;
+      if (mask[i]) continue;
+      const j = (x - xa) * 3;
+      for (let c = 0; c < 3; c++) d[i * 4 + c] += sT[j + c] * (1 - f) + sB[j + c] * f;
+    }
+  }
+  // Затемнение съедает детали, и после возврата яркости лезет цветной шум: сглаживаем полосу.
+  const br = Math.max(2, Math.round(w / 260));
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = top + 2; y <= bot - 2; y++) tmp.set(d.subarray((y * w + xa) * 4, (y * w + xb + 1) * 4), (y * w + xa) * 4);
+    for (let y = top + 2; y <= bot - 2; y++) {
+      const ya = Math.max(top + 2, y - br), yb = Math.min(bot - 2, y + br);
+      for (let x = xa; x <= xb; x++) {
+        const i = y * w + x;
+        if (mask[i]) continue;
+        let r = 0, g = 0, b = 0, k = 0;
+        for (let y2 = ya; y2 <= yb; y2++) for (let x2 = Math.max(xa, x - br), xe = Math.min(xb, x + br); x2 <= xe; x2++) {
+          const j = y2 * w + x2;
+          if (mask[j]) continue;
+          r += tmp[j * 4]; g += tmp[j * 4 + 1]; b += tmp[j * 4 + 2]; k++;
+        }
+        if (k) { d[i * 4] = r / k; d[i * 4 + 1] = g / k; d[i * 4 + 2] = b / k; }
+      }
+    }
+  }
+  // Сами края подложки сглажены: их закрашиваем как буквы.
+  for (let y = Math.max(0, top - 2); y <= top + 1; y++) mask.fill(1, y * w + xa, y * w + xb + 1);
+  for (let y = bot - 1; y <= Math.min(h - 1, bot + 2); y++) mask.fill(1, y * w + xa, y * w + xb + 1);
+  for (let y = top; y <= bot; y++) {
+    if (xa > 0) mask.fill(1, y * w + Math.max(0, xa - 2), y * w + Math.min(w, xa + 2));
+    if (xb < w - 1) mask.fill(1, y * w + Math.max(0, xb - 1), y * w + Math.min(w, xb + 3));
+  }
+  return true;
+}
+
+/**
+ * Если буквы стоят на ровной подложке (тёмная плашка под субтитром), добавляет в маску всю плашку,
+ * чтобы она тоже закрасилась фоном. text: точки букв, mask: буквы с тенью (сюда дописываем).
+ */
+function coverPlate(d, w, h, text, mask) {
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0, row = y * w; x < w; x++) if (text[row + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return false;
+  const th = y1 - y0 + 1;
+  if (th < 6 || x1 - x0 < th) return false;
+  // Цвет подложки: средний цвет точек между буквами.
+  let r = 0, g = 0, b = 0, c = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = y * w + x; if (!mask[i]) { r += d[i * 4]; g += d[i * 4 + 1]; b += d[i * 4 + 2]; c++; } }
+  if (c < 30) return false;
+  r /= c; g /= c; b /= c;
+  const tol = 20;
+  const like = (i) => Math.abs(d[i * 4] - r) <= tol && Math.abs(d[i * 4 + 1] - g) <= tol && Math.abs(d[i * 4 + 2] - b) <= tol;
+  let ok = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = y * w + x; if (!mask[i] && like(i)) ok++; }
+  if (ok / c < 0.85) return false; // фон под буквами пёстрый, значит плашки нет
+  const rowLike = (y, a, e) => { let k = 0; for (let x = a; x <= e; x++) if (like(y * w + x)) k++; return k / (e - a + 1) >= 0.85; };
+  const colLike = (x, a, e) => { let k = 0; for (let y = a; y <= e; y++) if (like(y * w + x)) k++; return k / (e - a + 1) >= 0.85; };
+  const maxV = Math.round(th * 0.9), maxH = Math.round(th * 1.3);
+  let top = y0, bot = y1, left = x0, right = x1;
+  while (top > 0 && y0 - top < maxV && rowLike(top - 1, x0, x1)) top--;
+  while (bot < h - 1 && bot - y1 < maxV && rowLike(bot + 1, x0, x1)) bot++;
+  while (left > 0 && x0 - left < maxH && colLike(left - 1, top, bot)) left--;
+  while (right < w - 1 && right - x1 < maxH && colLike(right + 1, top, bot)) right++;
+  const m = 3;
+  top = Math.max(0, top - m); bot = Math.min(h - 1, bot + m); left = Math.max(0, left - m); right = Math.min(w - 1, right + m);
+  for (let y = top; y <= bot; y++) mask.fill(1, y * w + left, y * w + right + 1);
+  return true;
+}
+
+/**
+ * Ищет в ролике вшитые субтитры по набору кадров (RGBA, все одного размера, по порядку времени).
+ * Субтитры это светлый тонкий текст, который стоит на одной высоте и часто меняется.
+ * Заголовки и логотипы, которые не меняются, не считаются.
+ * Возвращает до двух областей [{ top, h, w }] в долях кадра.
+ */
+export function detectOldSubs(frames, w, h, step = 1) {
+  const N = frames.length;
+  const n = w * h;
+  if (N < 6) return [];
+  const stroke = Math.max(2, Math.round(w * 0.009));
+  const masks = frames.map((d) => { const m = new Uint8Array(n); textMask(d, w, h, 0.5, stroke, m); return m; });
+
+  const cnt = new Uint16Array(n);
+  for (const m of masks) for (let i = 0; i < n; i++) cnt[i] += m[i];
+  const staticMin = Math.max(4, Math.round(N * 0.6));
+  const minPx = Math.max(6, Math.round(w * 0.06));
+
+  const rows = masks.map((m) => {
+    const r = new Uint16Array(h);
+    for (let y = 0; y < h; y++) { let c = 0; const row = y * w; for (let x = 0; x < w; x++) if (m[row + x] && cnt[row + x] < staticMin) c++; r[y] = c; }
+    return r;
+  });
+  const rowFrames = new Uint16Array(h);
+  let peak = 0;
+  for (const r of rows) for (let y = 0; y < h; y++) if (r[y] >= minPx) { rowFrames[y]++; if (rowFrames[y] > peak) peak = rowFrames[y]; }
+
+  const gap = Math.round(h * 0.02);
+  const taken = new Uint8Array(h);
+  const found = [];
+
+  // Проверяет полосу строк: в скольких кадрах в ней есть текст и как часто он меняется.
+  const check = (y0, y1) => {
+    const bh = y1 - y0 + 1;
+    if (bh < h * 0.012 || bh > h * 0.2) return;
+    const has = rows.map((r) => { let c = 0; for (let y = y0; y <= y1; y++) c += r[y]; return c >= minPx * 3; });
+    // Где по горизонтали начинается и где середина текста в каждом кадре. У субтитров новая
+    // фраза встаёт на то же место (по левому краю или по центру), у случайных надписей нет.
+    const edge = has.map((on, k) => {
+      if (!on) return null;
+      const col = new Uint16Array(w);
+      let total = 0;
+      const m = masks[k];
+      for (let y = y0; y <= y1; y++) for (let x = 0, row = y * w; x < w; x++) if (m[row + x] && cnt[row + x] < staticMin) { col[x]++; total++; }
+      const cut = total * 0.03;
+      let a = 0, e = w - 1, acc = 0;
+      while (a < w && (acc += col[a]) < cut) a++;
+      acc = 0;
+      while (e > 0 && (acc += col[e]) < cut) e--;
+      return [a, (a + e) / 2];
+    });
+    const tolX = w * 0.03;
+    let pairs = 0, changed = 0, present = 0;
+    for (let k = 0; k < N; k++) {
+      if (!has[k]) continue;
+      present++;
+      if (k + 1 < N && has[k + 1]) {
+        let diff = 0, uni = 0;
+        const m1 = masks[k], m2 = masks[k + 1];
+        for (let i = y0 * w, e = (y1 + 1) * w; i < e; i++) {
+          if (cnt[i] >= staticMin) continue;
+          if (m1[i] | m2[i]) { uni++; if (m1[i] !== m2[i]) diff++; }
+        }
+        pairs++;
+        const e1 = edge[k], e2 = edge[k + 1];
+        const aligned = Math.abs(e1[0] - e2[0]) <= tolX || Math.abs(e1[1] - e2[1]) <= tolX;
+        if (uni && diff / uni > 0.45 && aligned) changed++;
+      }
+    }
+    if (present < 3 || changed < 2 || changed / pairs < 0.25) return;
+    // Когда в полосе идут субтитры. Текст, который не меняется четыре кадра подряд и дольше,
+    // это надпись в кадре, а не субтитр: в такие отрезки полосу не трогаем.
+    const act = new Uint8Array(N);
+    let runStart = -1;
+    const same = (k) => {
+      let diff = 0, uni = 0;
+      const m1 = masks[k - 1], m2 = masks[k];
+      for (let i = y0 * w, e = (y1 + 1) * w; i < e; i++) if (m1[i] | m2[i]) { uni++; if (m1[i] !== m2[i]) diff++; }
+      return uni > 0 && diff / uni < 0.25;
+    };
+    for (let k = 0; k <= N; k++) {
+      const cont = k < N && has[k] && k > 0 && has[k - 1] && same(k);
+      if (k < N && has[k]) act[k] = 1;
+      if (cont) { if (runStart < 0) runStart = k - 1; }
+      else if (runStart >= 0) { if ((k - runStart) * step >= 4.5) for (let j = runStart; j < k; j++) act[j] = 0; runStart = -1; }
+    }
+    const spans = [];
+    for (let k = 0; k < N; k++) {
+      if (!act[k]) continue;
+      const a = Math.max(0, (k - 1.5) / N), e = Math.min(1, (k + 2.5) / N);
+      const last = spans[spans.length - 1];
+      if (last && a <= last[1]) last[1] = e; else spans.push([a, e]);
+    }
+    let bandPeak = 0;
+    for (let y = y0; y <= y1; y++) if (rowFrames[y] > bandPeak) bandPeak = rowFrames[y];
+    const amount = rows.map((r, k) => { if (!act[k]) return 0; let c = 0; for (let y = y0; y <= y1; y++) c += r[y]; return c; });
+    found.push({ y0, y1, score: changed + changed / pairs, spans, peak: bandPeak, edge: edge.filter(Boolean), amount, cy: (y0 + y1 + 1) / 2 / h });
+    for (let y = Math.max(0, y0 - gap); y <= Math.min(h - 1, y1 + gap); y++) taken[y] = 1;
+  };
+
+  // Сначала главные места, где текст стоит чаще всего, потом места, где он бывает недолго.
+  for (const level of [Math.max(3, Math.round(peak * 0.35)), 3]) {
+    let start = -1, lastOn = -1;
+    for (let y = 0; y <= h; y++) {
+      const on = y < h && !taken[y] && rowFrames[y] >= level;
+      if (on) { if (start < 0) start = y; lastOn = y; }
+      else if (start >= 0 && (y === h || taken[y] || y - lastOn > gap)) { check(start, lastOn); start = -1; }
+    }
+  }
+
+  if (!found.length) return [];
+  found.sort((p, q) => q.score - p.score);
+  found[0].main = true;
+  // Вторая строка субтитров бывает реже первой: расширяем полосу на соседние строки с текстом.
+  const reach = Math.round(h * 0.07);
+  const gap2 = Math.round(h * 0.035);
+  const taken2 = new Uint8Array(h); // строки других найденных полос: в них не заходим
+  // Остальные места должны быть оформлены как главное: текст начинается у того же края
+  // или стоит по тому же центру. Так отсеиваются подписи и плашки, которые не субтитры.
+  const med = (arr) => { const v = arr.slice().sort((p, q) => p - q); return v[v.length >> 1]; };
+  const mainEdge = found[0].edge;
+  const mx0 = med(mainEdge.map((e) => e[0])), mcx = med(mainEdge.map((e) => e[1]));
+  const spread = (i, m) => med(mainEdge.map((e) => Math.abs(e[i] - m)));
+  const which = spread(0, mx0) <= spread(1, mcx) ? 0 : 1;
+  const mval = which === 0 ? mx0 : mcx;
+  const tolA = w * 0.035;
+  const sameStyle = (f) => f.edge.filter((e) => Math.abs(e[which] - mval) <= tolA).length >= f.edge.length * 0.5;
+  const best = found.filter((f, i) => i === 0 || sameStyle(f)).slice(0, 4);
+  for (const f of best) for (let y = f.y0; y <= f.y1; y++) taken2[y] = 1;
+  for (const f of best) {
+    const lvl = Math.max(3, f.peak * 0.18);
+    for (let y = f.y1 + 1, lim = Math.min(h - 1, f.y1 + reach); y <= lim; y++) { if (taken2[y]) break; if (rowFrames[y] >= lvl) f.y1 = y; else if (y - f.y1 > gap2) break; }
+    for (let y = f.y0 - 1, lim = Math.max(0, f.y0 - reach); y >= lim; y--) { if (taken2[y]) break; if (rowFrames[y] >= lvl) f.y0 = y; else if (f.y0 - y > gap2) break; }
+  }
+  // На какой высоте стоит субтитр в каждом кадре выборки (null, если его нет): по этому следу
+  // новые субтитры можно ставить туда же, где были старые, даже если место меняется от сцены к сцене.
+  const track = [];
+  for (let k = 0; k < N; k++) {
+    let bestF = null;
+    for (const f of best) if (f.amount[k] > 0 && (!bestF || f.amount[k] > bestF.amount[k])) bestF = f;
+    track.push(bestF ? bestF.cy : null);
+  }
+  // Поля вокруг текста, чтобы поместилась подложка. Соседние полосы делят промежуток пополам.
+  const pad = Math.round(h * 0.02);
+  best.sort((p, q) => p.y0 - q.y0);
+  const bands = best.map((f, i) => {
+    const prev = best[i - 1], next = best[i + 1];
+    let y0 = Math.max(0, f.y0 - pad), y1 = Math.min(h, f.y1 + pad + 1);
+    if (prev) y0 = Math.max(y0, Math.ceil((prev.y1 + f.y0) / 2));
+    if (next) y1 = Math.min(y1, Math.ceil((f.y1 + next.y0) / 2));
+    return { top: y0 / h, h: (y1 - y0) / h, w: 0.96, main: !!f.main, spans: mergeSpans(f.spans) };
+  });
+  bands.track = track;
+  return bands;
+}
+
+function mergeSpans(spans) {
+  const s = spans.slice().sort((p, q) => p[0] - q[0]);
+  const out = [];
+  for (const [a, e] of s) { const last = out[out.length - 1]; if (last && a <= last[1]) last[1] = Math.max(last[1], e); else out.push([a, e]); }
+  return out;
+}
+
+// ---------- Исправление частых ошибок распознавания ----------
+
+const BUILTIN_FIXES = [
+  [/^ч[аэ][тд][\s-]?д?ж[иы]?[\s-]?п[иы]?[\s-]?т[иы]?$/i, 'ChatGPT'],
+  [/^(джи|жи)[\s-]?пи[\s-]?ти$/i, 'GPT'],
+  [/^[аэ]п+[иы]?фа[йи]$/i, 'Apify'],
+  [/^скил(а|ы|у|ом|е|ов|ам|ами|ах)?$/i, 'скилл$1'],
+  [/^(.*)сервисс(.*)$/i, '$1сервис$2'],
+];
+
+function splitPunct(text) {
+  const m = /^([«"“„(\[]*)(.*?)([.,!?;:…»"”)\]]*)$/u.exec(text);
+  return m ? [m[1], m[2], m[3]] : ['', text, ''];
+}
+
+/** Правит известные ошибки и применяет свои замены человека [{ from, to }]. Меняет words на месте. */
+export function fixWords(words, userFixes = []) {
+  const user = userFixes
+    .filter((f) => f.from && f.from.trim())
+    .map((f) => [f.from.trim().toLowerCase(), f.to.trim()]);
+  let changed = 0;
+  for (const w of words) {
+    const [pre, core, post] = splitPunct(w.text);
+    if (!core) continue;
+    let out = core;
+    const low = core.toLowerCase();
+    const u = user.find(([from]) => from === low);
+    if (u) out = u[1];
+    else {
+      for (const [re, to] of BUILTIN_FIXES) {
+        if (re.test(core)) {
+          out = core.replace(re, to);
+          if (core === core.toUpperCase() && /[а-яё]/.test(out)) out = out.toUpperCase();
+          else if (/^[А-ЯЁ]/.test(core) && /^[а-яё]/.test(out)) out = out[0].toUpperCase() + out.slice(1);
+          break;
+        }
+      }
+    }
+    if (out !== core) { w.text = pre + out + post; changed++; }
+  }
+  return changed;
 }

@@ -39,6 +39,14 @@
         <video id="video" playsinline controls></video>
         <canvas id="overlay"></canvas>
       </div>
+      <div id="oldNote" class="note" hidden>
+        <p></p>
+        <div class="seg three" id="oldBtns">
+          <button type="button" data-v="erase">Стереть</button>
+          <button type="button" data-v="box">Закрыть плашкой</button>
+          <button type="button" data-v="off">Оставить</button>
+        </div>
+      </div>
       <button id="another" class="btn ghost small" type="button">Другой ролик</button>
     </div>
 
@@ -75,6 +83,15 @@
 
       <div class="pane" data-pane="text">
         <p id="noText" class="hint">Сначала распознайте речь на первой вкладке. Здесь появится текст, и его можно будет поправить.</p>
+        <div id="fixBox" class="fix" hidden>
+          <div class="fixrow">
+            <input id="fixFrom" type="text" placeholder="как написано" autocomplete="off">
+            <input id="fixTo" type="text" placeholder="как надо" autocomplete="off">
+            <button id="fixAdd" class="btn small" type="button">Заменить везде</button>
+          </div>
+          <div id="fixList" class="chips"></div>
+          <p class="hint tiny">Замены запоминаются: в следующих роликах эти слова исправятся сами.</p>
+        </div>
         <div id="caps" class="caps"></div>
       </div>
 
@@ -101,7 +118,8 @@
           </div>
         </div>
         <div id="coverOpts" hidden>
-          <p class="hint">Подвиньте рамку на видео так, чтобы старые субтитры оказались внутри. Стирание лучше всего убирает белый текст на спокойном фоне. Если остаются следы, выберите «Размыть» или «Плашка».</p>
+          <p class="hint">Рамка на видео показывает, где убирается старый текст. Если субтитры в ролике стоят в двух местах, добавьте вторую рамку. Стирание убирает светлый текст. Если остаются следы, выберите «Размыть» или «Плашка».</p>
+          <div class="bands" id="bands"></div>
           <label class="field"><span>Положение рамки</span><input id="cTop" type="range" min="0" max="95" step="1"></label>
           <label class="field"><span>Высота рамки</span><input id="cH" type="range" min="3" max="45" step="1"></label>
           <label class="field"><span>Ширина рамки</span><input id="cW" type="range" min="30" max="100" step="1"></label>
