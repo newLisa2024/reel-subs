@@ -210,9 +210,11 @@ export function initKit(app) {
   /** Подпись «листайте» на языке набора. Для остальных языков её нет. */
   function swipeText() {
     const w = el.write.value, l = app.els.lang.value;
-    if (w === 'русский' || (!w && l === 'russian')) return 'Листайте дальше';
-    if (w === 'английский' || (!w && l === 'english')) return 'Swipe';
-    return '';
+    // Смотрим на сам текст слайдов, а не на выбранный язык речи.
+    const text = (kit.plan?.slides || []).map((x) => `${x.title} ${x.text}`).join(' ');
+    const cyr = (text.match(/[А-Яа-яЁё]/g) || []).length, lat = (text.match(/[A-Za-z]/g) || []).length;
+    if (cyr > lat) return (w === 'русский' || l === 'russian') ? 'Листайте дальше' : '';
+    return lat && (w === 'английский' || l !== 'uzbek') ? 'Swipe' : '';
   }
   function sync() {
     el.withSubs.checked = app.state.ownSubs;
