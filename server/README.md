@@ -4,7 +4,7 @@
 
 ## Файлы
 
-- `main.py` — весь сервер (FastAPI + Claude API).
+- `main.py` — весь сервер (FastAPI, тексты через OpenAI API или Claude API).
 - `requirements.txt`, `Dockerfile` и `amvera.yml` в корне репозитория — для запуска на хостинге Amvera. Сервер слушает порт 80.
 - `tests/` — проверки, запуск: `pip install pytest httpx && pytest`.
 - `runfake.py` — запуск с подставным ИИ для проверки страницы без ключа.
@@ -13,10 +13,13 @@
 
 | Имя | Что это |
 |---|---|
-| `ANTHROPIC_API_KEY` | ключ Claude API |
+| `OPENAI_API_KEY` | ключ OpenAI API |
+| `ANTHROPIC_API_KEY` | ключ Claude API. Хватит одного из двух ключей; если заданы оба, работает OpenAI, а Claude запасной |
+| `KIT_PROVIDER` | `openai` или `anthropic`, если нужно поменять основной |
+| `KIT_OPENAI_MODEL` | модель OpenAI, по умолчанию `gpt-6.2-sol` |
 | `KIT_ACCESS_KEYS` | пароли для входа через запятую, каждый не короче 8 знаков |
 | `KIT_DAILY_LIMIT` | сколько наборов в день можно сделать, по умолчанию 30 |
-| `KIT_MODEL` | модель, по умолчанию `claude-opus-5-6` |
+| `KIT_MODEL` | модель Claude, по умолчанию `claude-opus-5-6` |
 | `KIT_ORIGINS` | с каких адресов страница может обращаться, по умолчанию `https://newlisa2024.github.io` |
 
 ## Защита

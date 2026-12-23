@@ -66,3 +66,44 @@ def test_cors_only_our_page(api):
     assert "access-control-allow-origin" not in r.headers
     r = api.options("/api/plan", headers={"origin": "https://newlisa2024.github.io", "access-control-request-method": "POST", "access-control-request-headers": "x-access-key"})
     assert r.headers["access-control-allow-origin"] == "https://newlisa2024.github.io"
+
+
+def test_provider_order(monkeypatch):
+    for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "KIT_PROVIDER"):
+        monkeypatch.delenv(k, raising=False)
+    assert main.provider_order() == []
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+    assert main.provider_order() == ["anthropic"]
+    monkeypatch.setenv("OPENAI_API_KEY", "o")
+    assert main.provider_order() == ["openai", "anthropic"]
+    monkeypatch.setenv("KIT_PROVIDER", "anthropic")
+    assert main.provider_order() == ["anthropic", "openai"]
+
+
+def test_falls_back_to_second_provider(monkeypatch):
+    import asyncio
+    monkeypatch.setenv("OPENAI_API_KEY", "o")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+    monkeypatch.delenv("KIT_PROVIDER", raising=False)
+    seen = []
+
+    async def bad(req):
+        seen.append("openai")
+        raise main.PlanError(502, "нет доступа")
+
+    async def good(req):
+        seen.append("anthropic")
+        return "plan"
+    monkeypatch.setattr(main, "PROVIDERS", {"openai": bad, "anthropic": good})
+    assert asyncio.run(main.make_plan(None)) == "plan"
+    assert seen == ["openai", "anthropic"]
+
+
+def test_no_ai_key_is_clear_error(monkeypatch):
+    monkeypatch.setenv("KIT_ACCESS_KEYS", "secret-one")
+    for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    main.guard = main.Guard()
+    r = TestClient(main.app).post("/api/plan", json=BODY, headers={"x-access-key": "secret-one"})
+    assert r.status_code == 503 and "ключ ИИ" in r.json()["detail"]
+    assert main.guard.used == 0
