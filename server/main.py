@@ -2,6 +2,8 @@
 
 Получает от страницы только текст ролика с отметками времени и возвращает
 план нарезок, посты и слайды карусели. Видео сюда не попадает.
+
+Тексты пишет ИИ: OpenAI или Claude, смотря какой ключ задан (см. provider_order).
 """
 from __future__ import annotations
 
@@ -13,12 +15,15 @@ from datetime import date
 from typing import List, Literal
 
 import anthropic
+import openai
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-MODEL = os.environ.get("KIT_MODEL", "claude-opus-5-6")
+MODEL = os.environ.get("KIT_MODEL", "claude-opus-5-6")          # модель Claude
 EFFORT = os.environ.get("KIT_EFFORT", "medium")
+OPENAI_MODEL = os.environ.get("KIT_OPENAI_MODEL", "gpt-6.2-sol")  # модель OpenAI
+OPENAI_EFFORT = os.environ.get("KIT_OPENAI_EFFORT", "")           # пусто = как у модели по умолчанию
 DAILY_LIMIT = int(os.environ.get("KIT_DAILY_LIMIT", "30"))
 MAX_CHARS = 60_000
 ORIGINS = [o.strip() for o in os.environ.get("KIT_ORIGINS", "https://newlisa2024.github.io").split(",") if o.strip()]
@@ -160,31 +165,106 @@ class Guard:
 
 
 guard = Guard()
-_client: anthropic.AsyncAnthropic | None = None
 
 
-def client() -> anthropic.AsyncAnthropic:
-    global _client
-    if _client is None:
-        _client = anthropic.AsyncAnthropic()  # ключ берётся из ANTHROPIC_API_KEY
-    return _client
+def provider_order() -> list[str]:
+    """Каким ИИ пользоваться и какой держать запасным.
+
+    KIT_PROVIDER=openai или anthropic задаёт основной. Без него основной тот,
+    чей ключ задан; если заданы оба, сначала OpenAI. Второй с ключом идёт запасным.
+    """
+    have = [p for p, env in (("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")) if os.environ.get(env, "").strip()]
+    want = os.environ.get("KIT_PROVIDER", "").strip().lower()
+    if want in have:
+        have.remove(want)
+        have.insert(0, want)
+    return have
+
+
+class PlanError(Exception):
+    """Ошибка ИИ с текстом для человека. retry_other: стоит ли пробовать запасной ИИ."""
+
+    def __init__(self, status: int, text: str, retry_other: bool = True) -> None:
+        super().__init__(text)
+        self.status, self.text, self.retry_other = status, text, retry_other
+
+
+_clients: dict = {}
+
+
+async def plan_with_anthropic(req: PlanRequest) -> Plan:
+    if "anthropic" not in _clients:
+        _clients["anthropic"] = anthropic.AsyncAnthropic()  # ключ из ANTHROPIC_API_KEY
+    try:
+        response = await _clients["anthropic"].beta.messages.parse(
+            model=MODEL,
+            max_tokens=16000,
+            thinking={"type": "adaptive"},
+            output_config={"effort": EFFORT},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=SYSTEM,
+            messages=[{"role": "user", "content": build_user(req)}],
+            output_format=Plan,
+        )
+    except anthropic.AuthenticationError:
+        raise PlanError(502, "Сервер не смог войти в Claude: проверьте ключ ANTHROPIC_API_KEY.")
+    except anthropic.PermissionDeniedError:
+        raise PlanError(502, "Claude отказал в доступе с этого сервера. Возможно, регион сервера не подходит.")
+    except anthropic.RateLimitError:
+        raise PlanError(503, "Claude сейчас перегружен или на счёте кончились деньги. Попробуйте позже.")
+    except anthropic.APIStatusError as e:
+        raise PlanError(502, f"Claude ответил ошибкой {e.status_code}.")
+    except anthropic.APIConnectionError:
+        raise PlanError(502, "Сервер не смог связаться с Claude.")
+    if response.stop_reason != "end_turn" or response.parsed_output is None:
+        raise PlanError(502, f"Claude не дал готового ответа ({response.stop_reason}). Попробуйте ещё раз.", retry_other=False)
+    return response.parsed_output
+
+
+async def plan_with_openai(req: PlanRequest) -> Plan:
+    if "openai" not in _clients:
+        _clients["openai"] = openai.AsyncOpenAI()  # ключ из OPENAI_API_KEY
+    extra = {"reasoning": {"effort": OPENAI_EFFORT}} if OPENAI_EFFORT else {}
+    try:
+        response = await _clients["openai"].responses.parse(
+            model=OPENAI_MODEL,
+            input=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": build_user(req)}],
+            text_format=Plan,
+            max_output_tokens=16000,
+            **extra,
+        )
+    except openai.AuthenticationError:
+        raise PlanError(502, "Сервер не смог войти в OpenAI: проверьте ключ OPENAI_API_KEY.")
+    except openai.PermissionDeniedError:
+        raise PlanError(502, "OpenAI отказал в доступе с этого сервера. Возможно, регион сервера не подходит.")
+    except openai.RateLimitError:
+        raise PlanError(503, "OpenAI сейчас перегружен или на счёте кончились деньги. Попробуйте позже.")
+    except openai.APIStatusError as e:
+        raise PlanError(502, f"OpenAI ответил ошибкой {e.status_code}.")
+    except openai.APIConnectionError:
+        raise PlanError(502, "Сервер не смог связаться с OpenAI.")
+    if response.status != "completed" or response.output_parsed is None:
+        raise PlanError(502, f"OpenAI не дал готового ответа ({response.status}). Попробуйте ещё раз.", retry_other=False)
+    return response.output_parsed
+
+
+PROVIDERS = {"openai": plan_with_openai, "anthropic": plan_with_anthropic}
 
 
 async def make_plan(req: PlanRequest) -> Plan:
-    response = await client().beta.messages.parse(
-        model=MODEL,
-        max_tokens=16000,
-        thinking={"type": "adaptive"},
-        output_config={"effort": EFFORT},
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        system=SYSTEM,
-        messages=[{"role": "user", "content": build_user(req)}],
-        output_format=Plan,
-    )
-    if response.stop_reason != "end_turn" or response.parsed_output is None:
-        raise RuntimeError(f"stop_reason={response.stop_reason}")
-    return response.parsed_output
+    order = provider_order()
+    if not order:
+        raise PlanError(503, "На сервере не задан ключ ИИ (OPENAI_API_KEY или ANTHROPIC_API_KEY).", retry_other=False)
+    first_error: PlanError | None = None
+    for name in order:
+        try:
+            return await PROVIDERS[name](req)
+        except PlanError as e:
+            first_error = first_error or e
+            if not e.retry_other:
+                break
+    raise first_error
 
 
 # ---------- Приложение ----------
@@ -220,22 +300,10 @@ async def plan(req: PlanRequest, request: Request, x_access_key: str | None = He
     guard.take()
     try:
         result = await make_plan(req)
-    except anthropic.AuthenticationError:
+    except PlanError as e:
         guard.give_back()
-        raise HTTPException(502, "Сервер не смог войти в ИИ: проверьте ключ ANTHROPIC_API_KEY.")
-    except anthropic.PermissionDeniedError:
+        raise HTTPException(e.status, e.text)
+    except Exception as e:  # например, ответ не сошёлся со схемой
         guard.give_back()
-        raise HTTPException(502, "ИИ отказал в доступе с этого сервера. Возможно, регион сервера не подходит.")
-    except anthropic.RateLimitError:
-        guard.give_back()
-        raise HTTPException(503, "ИИ сейчас перегружен или на счёте кончились деньги. Попробуйте позже.")
-    except anthropic.APIStatusError as e:
-        guard.give_back()
-        raise HTTPException(502, f"ИИ ответил ошибкой {e.status_code}.")
-    except anthropic.APIConnectionError:
-        guard.give_back()
-        raise HTTPException(502, "Сервер не смог связаться с ИИ.")
-    except Exception as e:  # незаконченный или отклонённый ответ
-        guard.give_back()
-        raise HTTPException(502, f"ИИ не дал готового ответа ({e}). Попробуйте ещё раз.")
+        raise HTTPException(502, f"ИИ не дал готового ответа ({type(e).__name__}). Попробуйте ещё раз.")
     return clean_plan(result, req).model_dump()
