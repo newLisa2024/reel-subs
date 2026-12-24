@@ -186,7 +186,7 @@ export function initKit(app) {
     need: $('kitNeed'), setup: $('kitSetup'), url: $('kitUrl'), key: $('kitKey'), go: $('kitGo'),
     progress: $('kitProgress'), error: $('kitError'), out: $('kitOut'), note: $('kitNote'),
     clips: $('kitClips'), allClips: $('kitAllClips'), withSubs: $('kitWithSubs'),
-    tg: $('kitTg'), ig: $('kitIg'), slides: $('kitSlides'), theme: $('kitTheme'), zip: $('kitZip'),
+    tg: $('kitTg'), ig: $('kitIg'), th: $('kitTh'), thNone: $('kitThNone'), slides: $('kitSlides'), theme: $('kitTheme'), zip: $('kitZip'),
     settings: $('kitSettings'), lang: $('kitLang'), asr: $('kitAsr'), write: $('kitWrite'),
   };
   const kit = { plan: null, segs: [], duration: 0, theme: get(LS.theme) || 'dark', urls: [] };
@@ -203,6 +203,7 @@ export function initKit(app) {
   el.lang.addEventListener('change', () => { app.els.lang.value = el.lang.value; app.els.lang.dispatchEvent(new Event('change')); });
   app.els.lang.addEventListener('change', () => { el.lang.value = app.els.lang.value; });
   el.asr.addEventListener('click', () => app.startAsr('kit'));
+  document.querySelectorAll('#kitNav button').forEach((b) => b.addEventListener('click', () => $(b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'start' })));
   el.write.value = get(LS.write);
   el.write.addEventListener('change', () => { put(LS.write, el.write.value); if (kit.plan) renderSlides(); });
   el.withSubs.addEventListener('change', () => app.setOwnSubs(el.withSubs.checked));
@@ -331,7 +332,9 @@ export function initKit(app) {
   function render() {
     const p = kit.plan;
     el.out.hidden = false;
-    el.note.textContent = p.clips_note || '';
+    const count = p.clips.length === 1 ? 'Ролик короткий, поэтому нарезка получилась одна. '
+      : p.clips.length === 0 ? 'Ролик слишком короткий: отдельных нарезок из него не вышло. Посты и карусель ниже готовы. ' : '';
+    el.note.textContent = count + (p.clips_note || '');
     el.clips.textContent = '';
     el.allClips.hidden = p.clips.length < 2;
     p.clips.forEach((clip, i) => {
@@ -362,6 +365,8 @@ export function initKit(app) {
     });
     el.tg.value = p.telegram || '';
     el.ig.value = p.instagram || '';
+    el.th.value = p.threads || '';
+    el.thNone.hidden = !!p.threads;
     renderSlides();
   }
 
@@ -469,11 +474,11 @@ export function initKit(app) {
       const blob = await new Promise((res) => slides[i]._canvas.toBlob(res, 'image/png'));
       files.push({ name: `karusel-${String(i + 1).padStart(2, '0')}.png`, data: new Uint8Array(await blob.arrayBuffer()) });
     }
-    const text = [
-      'TELEGRAM', '', el.tg.value, '', '', 'INSTAGRAM', '', el.ig.value, '', '', 'ПОДПИСИ К НАРЕЗКАМ', '',
-      ...kit.plan.clips.map((c, i) => `${i + 1}. ${c.title}\n${c.caption}\n`),
-    ].join('\n');
-    files.push({ name: 'posty.txt', data: new TextEncoder().encode(text) });
+    const txt = (name, text) => { if (text.trim()) files.push({ name, data: new TextEncoder().encode(text.replace(/\n/g, '\r\n')) }); };
+    txt('telegram.txt', el.tg.value);
+    txt('instagram.txt', el.ig.value);
+    txt('threads.txt', el.th.value);
+    txt('podpisi-k-narezkam.txt', kit.plan.clips.map((c, i) => `${i + 1}. ${c.title}\n${c.caption}\n`).join('\n'));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(makeZip(files));
     a.download = `${app.baseName()}-nabor.zip`;
