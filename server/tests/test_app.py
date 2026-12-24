@@ -17,7 +17,7 @@ def api(monkeypatch):
                    main.Clip(title="bad", first=1, last=9, caption="c", why="w"),
                    main.Clip(title="short", first=2, last=2, caption="c", why="w")],
             clips_note="n", telegram="t", instagram="i", threads="th",
-            slides=[main.Slide(kicker="k", title="t", accent="", text="x")],
+            slides=[main.Slide(kicker="k", title="t", accent="", text="x", first=99)],
         )
     monkeypatch.setattr(main, "make_plan", fake)
     c = TestClient(main.app)
@@ -38,6 +38,7 @@ def test_needs_password(api):
 def test_plan_and_cleanup(api):
     r = api.post("/api/plan", json=BODY, headers={"x-access-key": "secret-two"})
     assert r.status_code == 200
+    assert r.json()["slides"][0]["first"] == -1
     assert [c["title"] for c in r.json()["clips"]] == ["a"]
     assert "0. [0.0–8.0] Раз." in main.build_user(api.calls[0])
 

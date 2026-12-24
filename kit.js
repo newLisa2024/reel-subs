@@ -4,7 +4,7 @@
 // Адрес сервера по умолчанию. Другой адрес можно вписать в настройках на вкладке.
 export const DEFAULT_SERVER = 'https://reel-week-elenal777.waw0.amvera.tech';
 
-const LS = { url: 'kit-url', key: 'kit-key', theme: 'kit-theme', write: 'kit-write' };
+const LS = { url: 'kit-url', key: 'kit-key', theme: 'kit-theme', write: 'kit-write', color: 'kit-color' };
 const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const put = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* ничего */ } };
 
@@ -43,9 +43,13 @@ export function clipTimes(clip, segs, duration) {
 
 // ---------- Рисование слайда ----------
 
+// img: 'bg' = кадр из ролика во весь слайд, 'top' = кадр сверху, текст под ним.
 export const THEMES = {
-  dark: { label: 'Тёмная', bg: '#16141b', ink: '#ffffff', soft: '#d9d5e2', mute: '#8d879a', glow: true },
-  light: { label: 'Светлая', bg: '#f4efe6', ink: '#1b1a17', soft: '#4a463e', mute: '#8c8577', glow: false },
+  dark: { label: 'Тёмная', bg: '#16141b', ink: '#ffffff', soft: '#d9d5e2', mute: '#8d879a', glow: true, font: '700 {s}px "Unbounded"', upper: true, k: 1 },
+  light: { label: 'Светлая', bg: '#f4efe6', ink: '#1b1a17', soft: '#4a463e', mute: '#8c8577', bar: true, font: '700 {s}px "Unbounded"', upper: true, k: 1 },
+  photo: { label: 'Кадр фоном', bg: '#111014', ink: '#ffffff', soft: '#eeeaf3', mute: '#c9c4d4', img: 'bg', font: '800 {s}px "Montserrat"', upper: true, k: 1.02 },
+  card: { label: 'Кадр сверху', bg: '#f6f2ea', ink: '#1d1b18', soft: '#4a463e', mute: '#8c8577', img: 'top', font: '700 {s}px "Rubik"', upper: false, k: 0.9 },
+  poster: { label: 'Плакат', bg: 'accent', ink: '#141414', soft: '#1f1f1f', mute: '#2b2b2b', font: '400 {s}px "Russo One"', upper: true, k: 1.08, solid: true },
 };
 
 function wrap(ctx, text, maxW) {
@@ -61,53 +65,101 @@ function wrap(ctx, text, maxW) {
   return out;
 }
 
-/** Рисует один слайд карусели 1080x1350. */
-export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = 'Листайте дальше') {
+/** Светлый ли цвет: от этого зависит цвет текста на плакате. */
+function isLight(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150;
+}
+
+/** Рисует картинку так, чтобы она закрыла прямоугольник; fy = какая часть по высоте в центре внимания. */
+function cover(ctx, img, x, y, w, h, fy = 0.4) {
+  const k = Math.max(w / img.width, h / img.height);
+  const sw = w / k, sh = h / k;
+  const sx = (img.width - sw) / 2, sy = Math.max(0, Math.min(img.height - sh, img.height * fy - sh / 2));
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+/** Рисует один слайд карусели 1080x1350. image: кадр из ролика (canvas) или null. */
+export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = 'Листайте дальше', image = null) {
   const W = 1080, H = 1350, pad = 84, maxW = W - pad * 2;
-  const th = THEMES[themeKey] || THEMES.dark;
-  ctx.fillStyle = th.bg;
+  let th = THEMES[themeKey] || THEMES.dark;
+  if (th.img && !image) th = { ...th, img: null, glow: th.img === 'bg', bar: th.img === 'top' };
+  if (th.solid) th = isLight(accent) ? th : { ...th, ink: '#ffffff', soft: '#f3f3f3', mute: '#e6e6e6' };
+  const hot = th.solid ? th.ink : (th.glow || th.img === 'bg') ? accent : darken(accent);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = th.bg === 'accent' ? accent : th.bg;
   ctx.fillRect(0, 0, W, H);
-  if (th.glow) {
+  let top = 120, bottom = H - 110, align = 'center';
+  if (th.img === 'bg') {
+    cover(ctx, image, 0, 0, W, H, 0.42);
+    align = 'bottom';
+  } else if (th.img === 'top') {
+    const ih = 600;
+    ctx.save(); roundRect(ctx, pad - 24, 60, W - (pad - 24) * 2, ih, 40); ctx.clip();
+    cover(ctx, image, pad - 24, 60, W - (pad - 24) * 2, ih, 0.36);
+    ctx.restore();
+    ctx.fillStyle = accent; ctx.fillRect(pad, 60 + ih + 44, 120, 12);
+    top = 60 + ih + 96; align = 'top';
+  } else if (th.glow) {
     const g = ctx.createRadialGradient(W + 60, -60, 0, W + 60, -60, 760);
     g.addColorStop(0, `${accent}55`); g.addColorStop(1, `${accent}00`);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  } else {
+  } else if (th.bar) {
     ctx.fillStyle = accent; ctx.fillRect(0, 0, W, 18);
+  } else if (th.solid) {
+    ctx.strokeStyle = th.ink; ctx.lineWidth = 10; ctx.strokeRect(36, 36, W - 72, H - 72);
   }
   ctx.textBaseline = 'alphabetic';
-  const upper = (s) => String(s || '').toUpperCase();
+  const upper = (s) => (th.upper ? String(s || '').toUpperCase() : String(s || ''));
   const title = upper(slide.title), acc = upper(slide.accent).trim();
+  const font = (size) => th.font.replace('{s}', size);
 
-  // Заголовок: уменьшаем шрифт, пока не уложится в шесть строк.
-  let size = index === 0 ? 98 : 88, lines;
-  for (;; size -= 6) {
-    ctx.font = `700 ${size}px "Unbounded"`;
+  // Заголовок и текст: уменьшаем шрифт, пока всё не уложится в отведённое место.
+  const room = bottom - top;
+  const kick = slide.kicker ? 70 : 0;
+  let size = Math.round((index === 0 ? 98 : 88) * th.k * (th.img === 'top' ? 0.74 : 1)), bsize = th.img === 'top' ? 40 : 46;
+  let lines, body, lh, blh, total_h;
+  for (;; size -= 4) {
+    ctx.font = font(size);
     lines = wrap(ctx, title, maxW);
     const tooWide = lines.some((l) => ctx.measureText(l).width > maxW);
-    if ((lines.length <= 6 && !tooWide) || size <= 44) break;
+    lh = Math.round(size * 1.14);
+    if (size < 56 && bsize > 34) bsize -= 2;
+    ctx.font = `500 ${bsize}px "Onest"`;
+    body = slide.text ? wrap(ctx, slide.text, maxW) : [];
+    blh = Math.round(bsize * 1.35);
+    total_h = kick + lines.length * lh + (body.length ? 40 + body.length * blh : 0);
+    if ((lines.length <= 6 && !tooWide && total_h <= room) || size <= 40) break;
   }
-  const lh = Math.round(size * 1.14);
-  ctx.font = '500 46px "Onest"';
-  const body = slide.text ? wrap(ctx, slide.text, maxW) : [];
-  const blh = 62;
-  const kick = slide.kicker ? 70 : 0;
-  const total_h = kick + lines.length * lh + (body.length ? 46 + body.length * blh : 0);
-  let y = Math.max(120, Math.round((H - 110 - total_h) / 2));
+  let y = align === 'bottom' ? Math.max(top, bottom - 30 - total_h) : align === 'top' ? top : Math.max(top, Math.round((H - 110 - total_h) / 2));
 
+  if (th.img === 'bg') {
+    // Затемнение начинается чуть выше текста, чтобы он читался на любом кадре.
+    const t0 = Math.max(0.05, (y - 220) / H), t1 = Math.max(t0 + 0.02, (y - 10) / H);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(10,9,14,0.25)'); g.addColorStop(t0, 'rgba(10,9,14,0.30)'); g.addColorStop(t1, 'rgba(10,9,14,0.86)'); g.addColorStop(1, 'rgba(10,9,14,0.95)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
   if (slide.kicker) {
     ctx.font = '700 30px "Onest"';
-    ctx.fillStyle = th.glow ? accent : th.mute;
+    ctx.fillStyle = th.solid ? th.ink : (th.glow || th.img === 'bg') ? accent : th.mute;
     try { ctx.letterSpacing = '5px'; } catch { /* старый браузер */ }
-    ctx.fillText(upper(slide.kicker), pad, y + 30);
+    ctx.fillText(String(slide.kicker).toUpperCase(), pad, y + 30);
     try { ctx.letterSpacing = '0px'; } catch { /* ничего */ }
     y += kick;
   }
 
-  // Какие слова заголовка красить.
+  // Какие слова заголовка выделять.
   const flat = lines.join(' ');
   let from = -1, to = -1;
   if (acc) { from = flat.indexOf(acc); if (from >= 0) to = from + acc.length; }
-  ctx.font = `700 ${size}px "Unbounded"`;
+  ctx.font = font(size);
   const space = ctx.measureText(' ').width;
   let pos = 0;
   for (const line of lines) {
@@ -115,28 +167,83 @@ export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = '�
     y += lh;
     for (const word of line.split(' ')) {
       const hit = pos < to && pos + word.length > from;
-      ctx.fillStyle = hit ? (th.glow ? accent : darken(accent)) : th.ink;
+      const ww = ctx.measureText(word).width;
+      if (hit && th.solid) {
+        // На плакате выделение это плашка под словом.
+        ctx.fillStyle = th.ink; ctx.fillRect(x - 10, y - Math.round(size * 1.02), ww + 20, Math.round(size * 1.08));
+        ctx.fillStyle = accent;
+      } else ctx.fillStyle = hit ? hot : th.ink;
       ctx.fillText(word, x, y - Math.round(size * 0.2));
-      x += ctx.measureText(word).width + space;
+      x += ww + space;
       pos += word.length + 1;
     }
   }
   if (body.length) {
-    y += 46;
-    ctx.font = '500 46px "Onest"';
+    y += 40;
+    ctx.font = `500 ${bsize}px "Onest"`;
     ctx.fillStyle = th.soft;
-    for (const line of body) { y += blh; ctx.fillText(line, pad, y - 16); }
+    for (const line of body) { y += blh; ctx.fillText(line, pad, y - Math.round(bsize * 0.35)); }
   }
   ctx.font = '500 28px "Onest"';
   ctx.fillStyle = th.mute;
   if (index > 0) ctx.fillText(`${index + 1} / ${total}`, pad, H - 64);
   if (index < total - 1 && swipe) {
     ctx.textAlign = 'right';
-    ctx.fillStyle = th.glow ? accent : th.ink;
+    ctx.fillStyle = th.solid ? th.ink : (th.glow || th.img === 'bg') ? accent : th.ink;
     ctx.font = '700 28px "Onest"';
     ctx.fillText(swipe, W - pad, H - 64);
     ctx.textAlign = 'left';
   }
+}
+
+/**
+ * Кадр из ролика для слайда. times: моменты-кандидаты в секундах; берётся самый чёткий
+ * и не тёмный. Кадр обрезается до 4:5, по возможности без полосы вшитых субтитров (band).
+ */
+export async function grabFrame(video, times, band = null) {
+  const seek = (t) => new Promise((res) => {
+    let done = false;
+    const fin = () => { if (!done) { done = true; video.removeEventListener('seeked', fin); res(); } };
+    video.addEventListener('seeked', fin); setTimeout(fin, 2500); video.currentTime = t;
+  });
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const small = document.createElement('canvas');
+  small.width = 64; small.height = Math.max(16, Math.round(64 * vh / vw));
+  const sx = small.getContext('2d', { willReadFrequently: true });
+  let best = null;
+  for (const t of times) {
+    await seek(Math.max(0, Math.min((video.duration || t) - 0.05, t)));
+    sx.drawImage(video, 0, 0, small.width, small.height);
+    const d = sx.getImageData(0, 0, small.width, small.height).data;
+    let lum = 0, edge = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+      lum += v;
+      if (i >= 4) edge += Math.abs(v - (d[i - 4] * 0.3 + d[i - 3] * 0.59 + d[i - 2] * 0.11));
+    }
+    const n = d.length / 4;
+    lum /= n; edge /= n;
+    const score = (lum < 28 || lum > 240 ? -1000 : 0) + edge;
+    if (!best || score > best.score) {
+      // Обрезка до 4:5. Если видео уже шире, берём его целиком.
+      const ch = Math.min(vh, Math.round(vw * 1.25));
+      let top = Math.round((vh - ch) * 0.3);
+      if (band && ch < vh) {
+        const b0 = band.top * vh, b1 = (band.top + band.h) * vh;
+        if (b0 >= ch) top = Math.min(top, Math.round(b0 - ch));          // субтитры ниже: кадр над ними
+        else if (vh - b1 >= ch) top = Math.max(top, Math.round(b1));      // субтитры выше: кадр под ними
+        else if (b0 > vh / 2) top = 0;                                    // иначе хотя бы подальше от них
+        top = Math.max(0, Math.min(vh - ch, top));
+      }
+      const c = document.createElement('canvas');
+      const k = Math.min(1, 1080 / vw);
+      c.width = Math.round(vw * k); c.height = Math.round(ch * k);
+      c.getContext('2d').drawImage(video, 0, top, vw, ch, 0, 0, c.width, c.height);
+      best = { score, canvas: c };
+    }
+  }
+  return best ? best.canvas : null;
 }
 
 function darken(hex) {
@@ -187,7 +294,7 @@ export function initKit(app) {
     progress: $('kitProgress'), error: $('kitError'), out: $('kitOut'), note: $('kitNote'),
     clips: $('kitClips'), allClips: $('kitAllClips'), withSubs: $('kitWithSubs'),
     tg: $('kitTg'), ig: $('kitIg'), th: $('kitTh'), thNone: $('kitThNone'), slides: $('kitSlides'), theme: $('kitTheme'), zip: $('kitZip'),
-    settings: $('kitSettings'), lang: $('kitLang'), asr: $('kitAsr'), write: $('kitWrite'),
+    settings: $('kitSettings'), len: $('kitLen'), color: $('kitColor'), colorReset: $('kitColorReset'), frameNote: $('kitFrameNote'), clipsBox: $('kitClipsBox'), lang: $('kitLang'), asr: $('kitAsr'), write: $('kitWrite'),
   };
   const kit = { plan: null, segs: [], duration: 0, theme: get(LS.theme) || 'dark', urls: [] };
   const server = () => (get(LS.url) || DEFAULT_SERVER).replace(/\/+$/, '');
@@ -231,6 +338,14 @@ export function initKit(app) {
     el.need.hidden = has;
     el.setup.hidden = !has;
     sync();
+    const d = app.els.video.duration || 0;
+    el.len.hidden = !(d > 0);
+    el.len.classList.toggle('warn', d > 0 && d < 45);
+    el.len.classList.toggle('hint', !(d > 0 && d < 45));
+    el.len.textContent = d < 45
+      ? `Ролик длится ${Math.round(d)} с, для нарезок он короткий. Нарезка это кусок от 12 до 60 секунд, поэтому нужен ролик от минуты, лучше 2–3 минуты и длиннее. Из этого ролика сделаю посты и карусель, нарезок не будет.`
+      : d < 90 ? `Ролик длится ${Math.round(d)} с: получится одна-две нарезки. Для набора на неделю лучше ролик 2–3 минуты и длиннее.`
+        : `Ролик длится ${fmt(d)}: нарезки, посты и карусель.`;
     if (kit.file !== app.state.file) { kit.file = app.state.file; reset(); }
   }
   function reset() {
@@ -315,6 +430,9 @@ export function initKit(app) {
       kit.duration = app.els.video.duration || kit.segs[kit.segs.length - 1].end + 0.5;
       const body = JSON.stringify({ segments: kit.segs.map((s) => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text.slice(0, 600) })), duration: kit.duration, language: app.els.lang.value, write_language: el.write.value });
       kit.plan = await askPlan(body);
+      // Кусок почти во весь ролик это не нарезка, а тот же ролик.
+      kit.plan.clips = (kit.plan.clips || []).filter((c) => { const t = clipTimes(c, kit.segs, kit.duration); return t.end - t.start <= kit.duration * 0.8; });
+      kit.shots = new Map();
       kit.urls.forEach((u) => URL.revokeObjectURL(u)); kit.urls = [];
       render();
       el.progress.hidden = true;
@@ -332,9 +450,11 @@ export function initKit(app) {
   function render() {
     const p = kit.plan;
     el.out.hidden = false;
-    const count = p.clips.length === 1 ? 'Ролик короткий, поэтому нарезка получилась одна. '
-      : p.clips.length === 0 ? 'Ролик слишком короткий: отдельных нарезок из него не вышло. Посты и карусель ниже готовы. ' : '';
-    el.note.textContent = count + (p.clips_note || '');
+    const none = p.clips.length === 0;
+    el.clipsBox.hidden = none;
+    el.note.textContent = none
+      ? `Нарезок нет: ролик длится ${Math.round(kit.duration)} с, отдельных кусков из него не вырезать. Для нарезок нужен ролик от минуты, лучше 2–3 минуты. Посты и карусель ниже готовы.`
+      : (p.clips.length === 1 ? 'Нарезка получилась одна: ролик короткий. ' : '') + (p.clips_note || '');
     el.clips.textContent = '';
     el.allClips.hidden = p.clips.length < 2;
     p.clips.forEach((clip, i) => {
@@ -442,18 +562,57 @@ export function initKit(app) {
     b.addEventListener('click', () => { kit.theme = key; put(LS.theme, key); renderSlides(); });
     el.theme.append(b);
   }
+  if (!THEMES[kit.theme]) kit.theme = 'dark';
+  const color = () => get(LS.color) || app.state.style.accent;
+  el.color.addEventListener('input', () => { put(LS.color, el.color.value); kit.plan?.slides.forEach((s) => s._draw?.()); });
+  el.colorReset.addEventListener('click', () => { put(LS.color, ''); el.color.value = color(); kit.plan?.slides.forEach((s) => s._draw?.()); });
+
+  /** Моменты ролика, из которых можно взять кадр для слайда i; n-й вариант сдвигает их. */
+  function shotTimes(s, i, total, n) {
+    const d = kit.duration || 1;
+    const seg = Number.isInteger(s.first) && s.first >= 0 ? kit.segs[s.first] : null;
+    if (seg && n === 0) { const len = Math.max(0.4, seg.end - seg.start); return [seg.start + len * 0.25, seg.start + len * 0.55, seg.start + len * 0.85]; }
+    const base = seg ? seg.start : d * (i + 0.5) / total;
+    const t = (base + n * d / 7) % d;
+    return [t, (t + 0.4) % d, (t + 0.9) % d];
+  }
+
+  let shotVideo = null;
+  /** Берёт кадры для всех слайдов, которым они ещё не взяты, и перерисовывает их. */
+  async function loadShots() {
+    if (!THEMES[kit.theme].img || !app.state.url) return;
+    const slides = kit.plan.slides, plan = kit.plan;
+    if (!shotVideo || shotVideo._url !== app.state.url) {
+      shotVideo = document.createElement('video');
+      shotVideo.muted = true; shotVideo.playsInline = true; shotVideo.preload = 'auto';
+      shotVideo._url = shotVideo.src = app.state.url;
+      await new Promise((res) => { shotVideo.onloadeddata = res; shotVideo.onerror = res; setTimeout(res, 15000); });
+    }
+    const c = app.state.cover, band = app.state.found && c.bands.length ? c.bands[c.sel] || c.bands[0] : null;
+    for (let i = 0; i < slides.length; i++) {
+      const s = slides[i], n = s._shotN || 0, key = `${i}:${n}`;
+      if (!kit.shots.has(key)) kit.shots.set(key, await grabFrame(shotVideo, shotTimes(s, i, slides.length, n), band));
+      if (plan !== kit.plan) return;
+      s._draw?.();
+    }
+  }
 
   async function renderSlides() {
     el.theme.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === kit.theme));
-    await Promise.all([document.fonts.load('700 80px "Unbounded"', 'Привет Hi'), document.fonts.load('500 46px "Onest"', 'Привет Hi'), document.fonts.load('700 30px "Onest"', 'Привет Hi')]).catch(() => {});
+    el.color.value = color();
+    const th = THEMES[kit.theme], withImg = !!th.img;
+    el.frameNote.hidden = !withImg;
+    await Promise.all([document.fonts.load(th.font.replace('{s}', 80), 'Привет Hi'), document.fonts.load('500 46px "Onest"', 'Привет Hi'), document.fonts.load('700 30px "Onest"', 'Привет Hi')]).catch(() => {});
     const slides = kit.plan.slides;
+    kit.shots ||= new Map();
     el.slides.textContent = '';
     slides.forEach((s, i) => {
       const box = document.createElement('div');
       box.className = 'kslide';
       const c = document.createElement('canvas');
       c.width = 1080; c.height = 1350;
-      const draw = () => drawSlide(c.getContext('2d'), s, i, slides.length, kit.theme, app.state.style.accent, swipeText());
+      const draw = () => drawSlide(c.getContext('2d'), s, i, slides.length, kit.theme, color(), swipeText(), withImg ? kit.shots.get(`${i}:${s._shotN || 0}`) || null : null);
+      s._draw = draw;
       draw();
       const t = document.createElement('input');
       t.type = 'text'; t.value = s.title; t.title = 'Заголовок слайда';
@@ -461,10 +620,18 @@ export function initKit(app) {
       const x = document.createElement('textarea');
       x.rows = 2; x.value = s.text; x.title = 'Текст слайда';
       x.addEventListener('input', () => { s.text = x.value; draw(); });
-      box.append(c, t, x);
+      box.append(c);
+      if (withImg) {
+        const other = document.createElement('button');
+        other.type = 'button'; other.className = 'btn small'; other.textContent = 'Другой кадр';
+        other.addEventListener('click', async () => { s._shotN = ((s._shotN || 0) + 1) % 7; other.disabled = true; await loadShots(); other.disabled = false; });
+        box.append(other);
+      }
+      box.append(t, x);
       s._canvas = c;
       el.slides.append(box);
     });
+    loadShots();
   }
 
   el.zip.addEventListener('click', async () => {
