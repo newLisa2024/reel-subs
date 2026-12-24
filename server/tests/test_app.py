@@ -16,7 +16,7 @@ def api(monkeypatch):
             clips=[main.Clip(title="a", first=0, last=1, caption="c", why="w"),
                    main.Clip(title="bad", first=1, last=9, caption="c", why="w"),
                    main.Clip(title="short", first=2, last=2, caption="c", why="w")],
-            clips_note="n", telegram="t", instagram="i",
+            clips_note="n", telegram="t", instagram="i", threads="th",
             slides=[main.Slide(kicker="k", title="t", accent="", text="x")],
         )
     monkeypatch.setattr(main, "make_plan", fake)

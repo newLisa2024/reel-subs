@@ -12,7 +12,7 @@ const els = {
   noText: $('noText'), caps: $('caps'),
   presets: $('presets'), font: $('font'), size: $('size'), y: $('y'), words: $('words'),
   color: $('color'), accent: $('accent'), upper: $('upper'), strip: $('strip'), anim: $('anim'),
-  oldNote: $('oldNote'), oldBtns: $('oldBtns'), oldBtns2: $('oldBtns2'), own: $('own'), noOwn: $('noOwn'), bands: $('bands'),
+  oldNote: $('oldNote'), oldBtns: $('oldBtns'), oldBtns2: $('oldBtns2'), fileWarn: $('fileWarn'), own: $('own'), noOwn: $('noOwn'), bands: $('bands'),
   fixBox: $('fixBox'), fixFrom: $('fixFrom'), fixTo: $('fixTo'), fixAdd: $('fixAdd'), fixList: $('fixList'),
   cover: $('cover'), coverOpts: $('coverOpts'), cTop: $('cTop'), cH: $('cH'), cW: $('cW'), cLevel: $('cLevel'), cLevelBox: $('cLevelBox'), cHere: $('cHere'),
   sizeV: $('sizeV'), yV: $('yV'), wordsV: $('wordsV'),
@@ -96,7 +96,8 @@ function openFile(file) {
   state.words = [];
   state.caps = [];
   state.found = false;
-  state.ownSubs = true;
+  // Выбор «свои субтитры не добавлять» сохраняется и для следующего ролика.
+  els.fileWarn.hidden = !/-narezka-\d+|-subs(\b|$)|-nabor/i.test(file.name.replace(/\.[^.]+$/, ''));
   state.follow = null;
   state.cover = cloneCover();
   state.yTouched = false;
@@ -256,6 +257,10 @@ async function scanOldSubs() {
 }
 
 function oldNoteText() {
+  if (!state.ownSubs && !state.found) {
+    return 'Свои субтитры сейчас выключены: их не будет ни в просмотре, ни в нарезках, ни в готовом MP4.'
+      + (state.caps.length ? '' : ' Для набора всё равно нужен текст ролика. Распознайте речь, на видео она не ляжет.');
+  }
   if (!state.ownSubs) {
     return state.caps.length
       ? 'Субтитры ролика остаются, свои я не добавляю: ни в просмотре, ни в нарезках, ни в готовом MP4. Текст распознан, можно открывать вкладку «5. Набор».'
@@ -642,7 +647,8 @@ function syncStyleUI() {
   els.cH.value = Math.round(bd.h * 100);
   els.cW.value = Math.round(bd.w * 100);
   renderBands();
-  if (state.found) setOldNote(oldNoteText(), state.ownSubs ? 'ask' : 'kept');
+  if (state.found || !state.ownSubs) setOldNote(oldNoteText(), state.ownSubs ? 'ask' : 'kept');
+  else if (!els.oldBtns2.hidden) setOldNote('', false);
   els.own.checked = state.ownSubs;
   els.noOwn.hidden = state.ownSubs;
   kitUI?.sync();

@@ -39,6 +39,7 @@
         <video id="video" playsinline controls></video>
         <canvas id="overlay"></canvas>
       </div>
+      <p id="fileWarn" class="warn" hidden>Похоже, это уже готовый ролик или нарезка с этой страницы: в нём могут быть вшиты наши субтитры, и он короче исходного. Для набора лучше загрузить исходный ролик.</p>
       <div id="oldNote" class="note" hidden>
         <p></p>
         <div class="seg one" id="oldBtns">
@@ -174,26 +175,40 @@
           </details>
 
           <div id="kitOut" hidden>
-            <h3 class="kh">Нарезки</h3>
+            <div class="knav" id="kitNav">
+              <span>В наборе:</span>
+              <button type="button" data-go="kitSecClips">Нарезки</button>
+              <button type="button" data-go="kitSecTg">Telegram</button>
+              <button type="button" data-go="kitSecIg">Instagram</button>
+              <button type="button" data-go="kitSecTh">Threads</button>
+              <button type="button" data-go="kitSecCar">Карусель</button>
+            </div>
+            <h3 class="kh" id="kitSecClips">Нарезки</h3>
             <p class="hint tiny">Это короткие ролики из вашего видео. Каждый выкладывается отдельно как рилс, шортс или клип, по одному в день. Текст в рамке под названием — готовая подпись к нему.</p>
             <p id="kitNote" class="hint"></p>
             <label class="check"><input id="kitWithSubs" type="checkbox" checked><span>Накладывать мои субтитры на нарезки</span></label>
             <div id="kitClips"></div>
             <button id="kitAllClips" class="btn ghost wide" type="button">Собрать все нарезки подряд</button>
 
-            <h3 class="kh">Пост для Telegram</h3>
+            <h3 class="kh" id="kitSecTg">Пост для Telegram</h3>
             <p class="hint tiny">Это текст для вашего канала. Нажмите «Скопировать», откройте Telegram и вставьте его в новое сообщение канала. Можно приложить одну из нарезок.</p>
             <textarea id="kitTg" rows="9"></textarea>
             <button class="btn small kcopy" data-copy="kitTg" type="button">Скопировать</button>
 
-            <h3 class="kh">Подпись для Instagram</h3>
+            <h3 class="kh" id="kitSecIg">Подпись для Instagram</h3>
             <p class="hint tiny">Это текст под рилс или карусель. Нажмите «Скопировать» и вставьте его в поле «Подпись», когда выкладываете публикацию в Instagram.</p>
             <textarea id="kitIg" rows="8"></textarea>
             <button class="btn small kcopy" data-copy="kitIg" type="button">Скопировать</button>
 
-            <h3 class="kh">Карусель</h3>
+            <h3 class="kh" id="kitSecTh">Пост для Threads</h3>
+            <p class="hint tiny">Короткий текст для Threads, до 500 знаков. Нажмите «Скопировать» и вставьте его в новую публикацию.</p>
+            <textarea id="kitTh" rows="5"></textarea>
+            <p id="kitThNone" class="hint tiny" hidden>Текста для Threads в этом наборе нет. Нажмите «Сделать набор» ещё раз, он появится.</p>
+            <button class="btn small kcopy" data-copy="kitTh" type="button">Скопировать</button>
+
+            <h3 class="kh" id="kitSecCar">Карусель</h3>
             <div class="seg" id="kitTheme"></div>
-            <p class="hint tiny">Это картинки для публикации-карусели в Instagram, можно выложить и в Telegram альбомом. Кнопка внизу скачает их архивом: распакуйте его и добавьте картинки в публикацию по порядку номеров.</p>
+            <p class="hint tiny">Это картинки для публикации-карусели в Instagram, можно выложить и в Telegram альбомом. Кнопка внизу скачает их архивом вместе с текстами: в архиве картинки по номерам и отдельные файлы telegram.txt, instagram.txt, threads.txt и подписи к нарезкам.</p>
             <p class="hint tiny">Цвет выделения берётся из «Акцента» на вкладке «Стиль». Заголовок и текст каждого слайда можно поправить под картинкой.</p>
             <div id="kitSlides" class="kslides"></div>
             <button id="kitZip" class="btn primary wide" type="button">Скачать карусель и тексты архивом</button>
