@@ -101,6 +101,7 @@ function openFile(file) {
   els.fileWarn.hidden = !/-narezka-\d+|-subs(\b|$)|-nabor/i.test(file.name.replace(/\.[^.]+$/, ''));
   state.follow = null;
   state.cover = cloneCover();
+  state.oldBands = [];
   state.yTouched = false;
   state.autoY = false;
   state.style.y = DEFAULT_STYLE.y;
@@ -269,6 +270,7 @@ async function scanOldSubs() {
   // Рамки запоминаем для ручного блока на вкладке «Стиль», но сами ничего не стираем.
   state.cover.bands = bands.map(({ top, h, w, spans }) => ({ top, h, w, spans: spans.map(([a, e]) => [a * state.scanDur, e * state.scanDur]) }));
   state.cover.sel = bands.indexOf(main);
+  state.oldBands = state.cover.bands.map((b) => ({ top: b.top, h: b.h }));  // для кадров карусели
   state.found = true;
   syncStyleUI();
   styleChanged();

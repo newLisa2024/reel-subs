@@ -71,11 +71,18 @@ function isLight(hex) {
   return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150;
 }
 
-/** Рисует картинку так, чтобы она закрыла прямоугольник; fy = какая часть по высоте в центре внимания. */
-function cover(ctx, img, x, y, w, h, fy = 0.4) {
+/**
+ * Рисует кадр так, чтобы он закрыл прямоугольник. Берётся верх кадра (там обычно голова),
+ * полоса вшитых субтитров (img._maxY) остаётся за краем. shift сдвигает кадр: доля высоты, плюс = ниже.
+ */
+function cover(ctx, img, x, y, w, h, fy = 0.06, shift = 0) {
   const k = Math.max(w / img.width, h / img.height);
   const sw = w / k, sh = h / k;
-  const sx = (img.width - sw) / 2, sy = Math.max(0, Math.min(img.height - sh, img.height * fy - sh / 2));
+  const sx = (img.width - sw) / 2, room = img.height - sh;
+  let sy = Math.min(room, img.height * fy);
+  const maxY = (img._maxY ?? 1) * img.height;
+  if (sy + sh > maxY) sy = maxY - sh;
+  sy = Math.max(0, Math.min(room, sy + shift * img.height));
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
@@ -86,7 +93,7 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 /** Рисует один слайд карусели 1080x1350. image: кадр из ролика (canvas) или null. */
-export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = 'Листайте дальше', image = null) {
+export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = 'Листайте дальше', image = null, shift = 0) {
   const W = 1080, H = 1350, pad = 84, maxW = W - pad * 2;
   let th = THEMES[themeKey] || THEMES.dark;
   if (th.img && !image) th = { ...th, img: null, glow: th.img === 'bg', bar: th.img === 'top' };
@@ -97,12 +104,12 @@ export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = '�
   ctx.fillRect(0, 0, W, H);
   let top = 120, bottom = H - 110, align = 'center';
   if (th.img === 'bg') {
-    cover(ctx, image, 0, 0, W, H, 0.42);
+    cover(ctx, image, 0, 0, W, H, 0.04, shift);
     align = 'bottom';
   } else if (th.img === 'top') {
     const ih = 600;
     ctx.save(); roundRect(ctx, pad - 24, 60, W - (pad - 24) * 2, ih, 40); ctx.clip();
-    cover(ctx, image, pad - 24, 60, W - (pad - 24) * 2, ih, 0.36);
+    cover(ctx, image, pad - 24, 60, W - (pad - 24) * 2, ih, 0.07, shift);
     ctx.restore();
     ctx.fillStyle = accent; ctx.fillRect(pad, 60 + ih + 44, 120, 12);
     top = 60 + ih + 96; align = 'top';
@@ -198,7 +205,7 @@ export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = '�
 
 /**
  * Кадр из ролика для слайда. times: моменты-кандидаты в секундах; берётся самый чёткий
- * и не тёмный. Кадр обрезается до 4:5, по возможности без полосы вшитых субтитров (band).
+ * и не тёмный. band: полоса вшитых субтитров, её потом оставляет за краем cover().
  */
 export async function grabFrame(video, times, band = null) {
   const seek = (t) => new Promise((res) => {
@@ -226,20 +233,16 @@ export async function grabFrame(video, times, band = null) {
     lum /= n; edge /= n;
     const score = (lum < 28 || lum > 240 ? -1000 : 0) + edge;
     if (!best || score > best.score) {
-      // Обрезка до 4:5. Если видео уже шире, берём его целиком.
-      const ch = Math.min(vh, Math.round(vw * 1.25));
-      let top = Math.round((vh - ch) * 0.3);
-      if (band && ch < vh) {
-        const b0 = band.top * vh, b1 = (band.top + band.h) * vh;
-        if (b0 >= ch) top = Math.min(top, Math.round(b0 - ch));          // субтитры ниже: кадр над ними
-        else if (vh - b1 >= ch) top = Math.max(top, Math.round(b1));      // субтитры выше: кадр под ними
-        else if (b0 > vh / 2) top = 0;                                    // иначе хотя бы подальше от них
-        top = Math.max(0, Math.min(vh - ch, top));
-      }
+      // Кадр сохраняем целиком: обрезку под слайд делает cover(), её можно сдвигать.
       const c = document.createElement('canvas');
       const k = Math.min(1, 1080 / vw);
-      c.width = Math.round(vw * k); c.height = Math.round(ch * k);
-      c.getContext('2d').drawImage(video, 0, top, vw, ch, 0, 0, c.width, c.height);
+      c.width = Math.round(vw * k); c.height = Math.round(vh * k);
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      if (band) {
+        // Полоса вшитых субтитров с запасом остаётся за краем кадра.
+        // Только для полосы в нижней половине: текст вверху кадра обычно заголовок, а под ним лицо.
+        if (band.top + band.h / 2 > 0.5) c._maxY = Math.max(0.3, band.top - 0.015);
+      }
       best = { score, canvas: c };
     }
   }
@@ -588,7 +591,8 @@ export function initKit(app) {
       shotVideo._url = shotVideo.src = app.state.url;
       await new Promise((res) => { shotVideo.onloadeddata = res; shotVideo.onerror = res; setTimeout(res, 15000); });
     }
-    const c = app.state.cover, band = app.state.found && c.bands.length ? c.bands[c.sel] || c.bands[0] : null;
+    // Самая нижняя из найденных полос вшитых субтитров.
+    const band = [...(app.state.oldBands || [])].sort((a, b) => b.top - a.top)[0] || null;
     for (let i = 0; i < slides.length; i++) {
       const s = slides[i], n = s._shotN || 0, key = `${i}:${n}`;
       if (!kit.shots.has(key)) kit.shots.set(key, await grabFrame(shotVideo, shotTimes(s, i, slides.length, n), band));
@@ -611,7 +615,7 @@ export function initKit(app) {
       box.className = 'kslide';
       const c = document.createElement('canvas');
       c.width = 1080; c.height = 1350;
-      const draw = () => drawSlide(c.getContext('2d'), s, i, slides.length, kit.theme, color(), swipeText(), withImg ? kit.shots.get(`${i}:${s._shotN || 0}`) || null : null);
+      const draw = () => drawSlide(c.getContext('2d'), s, i, slides.length, kit.theme, color(), swipeText(), withImg ? kit.shots.get(`${i}:${s._shotN || 0}`) || null : null, s._shiftY || 0);
       s._draw = draw;
       draw();
       const t = document.createElement('input');
@@ -622,10 +626,20 @@ export function initKit(app) {
       x.addEventListener('input', () => { s.text = x.value; draw(); });
       box.append(c);
       if (withImg) {
+        const row = document.createElement('div');
+        row.className = 'kshot';
         const other = document.createElement('button');
         other.type = 'button'; other.className = 'btn small'; other.textContent = 'Другой кадр';
-        other.addEventListener('click', async () => { s._shotN = ((s._shotN || 0) + 1) % 7; other.disabled = true; await loadShots(); other.disabled = false; });
-        box.append(other);
+        other.addEventListener('click', async () => { s._shotN = ((s._shotN || 0) + 1) % 7; s._shiftY = 0; other.disabled = true; await loadShots(); other.disabled = false; });
+        const move = (label, title, step) => {
+          const m = document.createElement('button');
+          m.type = 'button'; m.className = 'btn small'; m.textContent = label; m.title = title;
+          m.addEventListener('click', () => { s._shiftY = Math.max(-0.6, Math.min(0.6, (s._shiftY || 0) + step)); draw(); });
+          return m;
+        };
+        // «Выше» показывает то, что в ролике выше, «Ниже» то, что ниже.
+        row.append(other, move('Выше', 'Показать часть кадра повыше', -0.05), move('Ниже', 'Показать часть кадра пониже', 0.05));
+        box.append(row);
       }
       box.append(t, x);
       s._canvas = c;

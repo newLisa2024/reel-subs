@@ -160,4 +160,5 @@ input[type=password] { font: inherit; color: var(--ink); background: var(--bg); 
 .seg.kthemes button { font-size: 13px; padding: 9px 4px; }
 .kcolor { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font-size: 13px; }
 .kcolor input[type=color] { width: 44px; height: 32px; padding: 0; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; background: none; cursor: pointer; }
-.kslide .btn.small { width: 100%; margin-bottom: 6px; }
+.kshot { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 4px; margin-bottom: 6px; }
+.kshot .btn.small { padding: 6px 2px; font-size: 12px; }
