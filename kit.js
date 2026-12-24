@@ -238,35 +238,89 @@ export function initKit(app) {
     el.out.hidden = true; el.error.hidden = true; el.progress.hidden = true;
   }
 
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const WAIT_MS = 5 * 60 * 1000;
+
+  /** Запрос к серверу с понятной ошибкой вместо кода. */
+  async function call(path, init = {}, ms = 30000) {
+    const r = await fetch(`${server()}${path}`, { ...init, headers: { 'content-type': 'application/json', 'x-access-key': get(LS.key) }, signal: AbortSignal.timeout(ms) });
+    if (r.ok) return r.json();
+    let msg = `Сервер ответил ошибкой ${r.status}.`;
+    try { const j = await r.json(); if (typeof j.detail === 'string') msg = j.detail; } catch { /* ничего */ }
+    const e = new Error(msg);
+    e.status = r.status; e.settings = r.status === 401;
+    throw e;
+  }
+
+  /**
+   * Набор в два шага: сервер сразу отвечает номером, готовый ответ забираем отдельно.
+   * Платный запрос к ИИ уходит один раз; при обрыве связи повторяется только бесплатная проверка.
+   */
+  async function askPlan(body) {
+    let id;
+    try {
+      id = (await call('/api/plan/start', { method: 'POST', body })).id;
+    } catch (e) {
+      // Сервер старой версии: спрашиваем одним долгим запросом, как раньше.
+      if (e.status === 404 || e.status === 405) return call('/api/plan', { method: 'POST', body }, WAIT_MS);
+      throw e;
+    }
+    const t0 = Date.now();
+    let misses = 0;
+    while (Date.now() - t0 < WAIT_MS) {
+      await sleep(2500);
+      let j;
+      try {
+        j = await call(`/api/plan/result/${id}`);
+        misses = 0;
+      } catch (e) {
+        if (e.status) throw e;
+        if (++misses >= 6) throw new Error('Связь с сервером пропала, пока ИИ писал набор. Проверьте интернет и нажмите «Сделать набор» ещё раз.');
+        continue;
+      }
+      if (j.status === 'done') return j.plan;
+      if (j.status === 'error') throw new Error(j.detail || 'ИИ не дал ответа. Попробуйте ещё раз.');
+      const sec = Math.round((Date.now() - t0) / 1000);
+      app.setProgress(el.progress, Math.min(0.9, 0.3 + sec / 200), `ИИ читает текст ролика и собирает набор: ${sec} с. Обычно это до минуты…`);
+    }
+    throw new Error('ИИ отвечает слишком долго, больше пяти минут. Попробуйте ещё раз чуть позже.');
+  }
+
+  /** Запрос не дошёл. Один раз проверяем связь без запроса к ИИ и говорим, в чём дело. */
+  async function whyNoLink() {
+    if (!navigator.onLine) return 'На этом устройстве сейчас нет интернета. Подключитесь и нажмите «Сделать набор» ещё раз.';
+    await sleep(1500);
+    try {
+      await call('/api/check', {}, 15000);
+      return 'Сервер на связи и пароль подходит, но этот запрос оборвался по дороге. Нажмите «Сделать набор» ещё раз.';
+    } catch (e) {
+      if (e.status === 401) { el.settings.open = true; return 'Сервер на связи, но пароль не подошёл. Проверьте его в настройках ниже.'; }
+      if (e.status) return `Сервер на связи, но ответил ошибкой: ${e.message}`;
+      return 'Сервер не отвечает. Если включён VPN, попробуйте его выключить (или наоборот включить) и нажмите ещё раз. Если не поможет, сервер, скорее всего, перезапускается: попробуйте через пару минут.';
+    }
+  }
+
   el.go.addEventListener('click', async () => {
     if (app.state.busy) return;
     put(LS.key, el.key.value.trim());
     if (!server()) { el.settings.open = true; fail('Впишите адрес сервера в настройках ниже.'); return; }
     if (!get(LS.key)) { el.settings.open = true; fail('Впишите пароль в настройках ниже.'); return; }
+    if (/[^\x21-\x7e]/.test(get(LS.key))) { el.settings.open = true; fail('В пароле есть русские буквы или пробел. Похоже, он набран не той раскладкой: переключите клавиатуру на английский и впишите пароль заново в настройках ниже.'); return; }
     el.error.hidden = true;
     app.setBusy(true); el.go.disabled = true;
     app.setProgress(el.progress, 0.3, 'ИИ читает текст ролика и собирает набор. Обычно это до минуты…');
     try {
       kit.segs = buildSegments(app.state.caps);
       kit.duration = app.els.video.duration || kit.segs[kit.segs.length - 1].end + 0.5;
-      const r = await fetch(`${server()}/api/plan`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-access-key': get(LS.key) },
-        body: JSON.stringify({ segments: kit.segs.map((s) => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text.slice(0, 600) })), duration: kit.duration, language: app.els.lang.value, write_language: el.write.value }),
-      });
-      if (!r.ok) {
-        let msg = `Сервер ответил ошибкой ${r.status}.`;
-        try { const j = await r.json(); if (typeof j.detail === 'string') msg = j.detail; } catch { /* ничего */ }
-        if (r.status === 401) el.settings.open = true;
-        throw new Error(msg);
-      }
-      kit.plan = await r.json();
+      const body = JSON.stringify({ segments: kit.segs.map((s) => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text.slice(0, 600) })), duration: kit.duration, language: app.els.lang.value, write_language: el.write.value });
+      kit.plan = await askPlan(body);
       kit.urls.forEach((u) => URL.revokeObjectURL(u)); kit.urls = [];
       render();
       el.progress.hidden = true;
       el.settings.open = false;
     } catch (err) {
-      fail(err instanceof TypeError ? 'Не получилось связаться с сервером. Проверьте адрес и интернет.' : String(err.message || err));
+      if (err.settings) el.settings.open = true;
+      fail(err instanceof TypeError || err.name === 'TimeoutError' || err.name === 'AbortError' ? await whyNoLink() : String(err.message || err));
     } finally {
       app.setBusy(false); el.go.disabled = false;
     }

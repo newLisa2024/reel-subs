@@ -7,8 +7,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
+import secrets
 import time
 from collections import defaultdict, deque
 from datetime import date
@@ -297,9 +299,8 @@ async def check(request: Request, x_access_key: str | None = Header(default=None
     return {"ok": True, "left_today": max(0, DAILY_LIMIT - guard.used)}
 
 
-@app.post("/api/plan")
-async def plan(req: PlanRequest, request: Request, x_access_key: str | None = Header(default=None)) -> dict:
-    guard.check_key(ip_of(request), x_access_key)
+async def run_plan(req: PlanRequest) -> dict:
+    """Один набор: место в дневном лимите, запрос к ИИ, чистка ответа."""
     if sum(len(s.text) for s in req.segments) > MAX_CHARS:
         raise HTTPException(413, "Ролик слишком длинный для одного набора.")
     guard.take()
@@ -312,3 +313,50 @@ async def plan(req: PlanRequest, request: Request, x_access_key: str | None = He
         guard.give_back()
         raise HTTPException(502, f"ИИ не дал готового ответа ({type(e).__name__}). Попробуйте ещё раз.")
     return clean_plan(result, req).model_dump()
+
+
+@app.post("/api/plan")
+async def plan(req: PlanRequest, request: Request, x_access_key: str | None = Header(default=None)) -> dict:
+    guard.check_key(ip_of(request), x_access_key)
+    return await run_plan(req)
+
+
+# Набор в два шага: «начать» отвечает сразу, готовый ответ страница забирает отдельно.
+# Так долгий ответ ИИ не обрывается по времени где-то между браузером и сервером.
+JOB_TTL = 900
+JOB_MAX = 40
+jobs: dict[str, dict] = {}
+
+
+async def work(job: dict, req: PlanRequest) -> None:
+    try:
+        job["plan"] = await run_plan(req)
+        job["status"] = "done"
+    except HTTPException as e:
+        job.update(status="error", code=e.status_code, detail=str(e.detail))
+    except Exception as e:
+        job.update(status="error", code=500, detail=f"Сбой на сервере ({type(e).__name__}). Попробуйте ещё раз.")
+
+
+@app.post("/api/plan/start")
+async def plan_start(req: PlanRequest, request: Request, x_access_key: str | None = Header(default=None)) -> dict:
+    guard.check_key(ip_of(request), x_access_key)
+    now = time.time()
+    for k in [k for k, j in jobs.items() if now - j["t"] > JOB_TTL]:
+        jobs.pop(k, None)
+    if len(jobs) >= JOB_MAX:
+        raise HTTPException(429, "Сервер занят. Попробуйте через несколько минут.")
+    job_id = secrets.token_urlsafe(16)
+    job = {"t": now, "status": "working"}
+    jobs[job_id] = job
+    job["task"] = asyncio.create_task(work(job, req))
+    return {"id": job_id}
+
+
+@app.get("/api/plan/result/{job_id}")
+async def plan_result(job_id: str, request: Request, x_access_key: str | None = Header(default=None)) -> dict:
+    guard.check_key(ip_of(request), x_access_key)
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "Набор не найден: сервер за это время перезапустился. Нажмите «Сделать набор» ещё раз.")
+    return {k: v for k, v in job.items() if k in ("status", "plan", "code", "detail")}
