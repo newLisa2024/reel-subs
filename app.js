@@ -12,7 +12,7 @@ const els = {
   noText: $('noText'), caps: $('caps'),
   presets: $('presets'), font: $('font'), size: $('size'), y: $('y'), words: $('words'),
   color: $('color'), accent: $('accent'), upper: $('upper'), strip: $('strip'), anim: $('anim'),
-  oldNote: $('oldNote'), oldBtns: $('oldBtns'), oldBtns2: $('oldBtns2'), fileWarn: $('fileWarn'), own: $('own'), noOwn: $('noOwn'), bands: $('bands'),
+  oldNote: $('oldNote'), oldBtns: $('oldBtns'), oldBtns2: $('oldBtns2'), oldBtns3: $('oldBtns3'), fileWarn: $('fileWarn'), own: $('own'), noOwn: $('noOwn'), bands: $('bands'),
   fixBox: $('fixBox'), fixFrom: $('fixFrom'), fixTo: $('fixTo'), fixAdd: $('fixAdd'), fixList: $('fixList'),
   cover: $('cover'), coverOpts: $('coverOpts'), cTop: $('cTop'), cH: $('cH'), cW: $('cW'), cLevel: $('cLevel'), cLevelBox: $('cLevelBox'), cHere: $('cHere'),
   sizeV: $('sizeV'), yV: $('yV'), wordsV: $('wordsV'),
@@ -96,6 +96,7 @@ function openFile(file) {
   state.words = [];
   state.caps = [];
   state.found = false;
+  state.keepBoth = false;
   // Выбор «свои субтитры не добавлять» сохраняется и для следующего ролика.
   els.fileWarn.hidden = !/-narezka-\d+|-subs(\b|$)|-nabor/i.test(file.name.replace(/\.[^.]+$/, ''));
   state.follow = null;
@@ -205,19 +206,35 @@ function seekTo(v, t) {
   });
 }
 
-/** buttons: false = без кнопок, 'kept' = выбрано «свои не добавлять», иначе первый вопрос. */
+/** buttons: false = без кнопок, 'ask' = вопрос про старые субтитры, 'kept' = свои выключены, 'none' = свои включены. */
 function setOldNote(text, buttons) {
   els.oldNote.hidden = !text;
   els.oldNote.classList.toggle('quiet', !buttons);
   els.oldNote.querySelector('p').textContent = text || '';
-  els.oldBtns.hidden = !buttons || buttons === 'kept';
+  els.oldBtns.hidden = buttons !== 'ask';
   els.oldBtns2.hidden = buttons !== 'kept';
+  els.oldBtns3.hidden = buttons !== 'none';
   els.oldBtns2.querySelector('[data-v="asr"]').textContent = state.caps.length ? 'Открыть вкладку «5. Набор»' : 'Распознать речь для набора';
+  els.oldBtns3.querySelector('[data-v="asr"]').textContent = state.caps.length ? 'Открыть вкладку «5. Набор»' : 'Распознать речь';
+}
+
+/** Подсказка под видео: видна всегда и говорит, что с субтитрами и какой шаг следующий. */
+function renderNote() {
+  if (!state.file) return;
+  if (state.scanning) { setOldNote('Смотрю, нет ли в ролике старых субтитров…', false); return; }
+  if (!state.ownSubs) { setOldNote(oldNoteText(), 'kept'); return; }
+  if (state.found) { setOldNote(oldNoteText(), 'ask'); return; }
+  const first = state.keepBoth ? 'Субтитры ролика остаются, свои добавляются к ним.' : 'Вшитых субтитров в ролике я не нашёл, свои будут добавлены. Если они в ролике всё же есть, нажмите нижнюю кнопку.';
+  const next = state.caps.length
+    ? ' Текст распознан. Дальше: проверьте его на вкладке «2. Текст», выберите вид на «3. Стиль», соберите ролик на «4. Готово». Нарезки и посты делает «5. Набор».'
+    : ' Следующий шаг: распознать речь.';
+  setOldNote(first + next, 'none');
 }
 
 async function scanOldSubs() {
   const id = ++state.scanId;
-  setOldNote('Смотрю, нет ли в ролике старых субтитров…', false);
+  state.scanning = true;
+  renderNote();
   let bands = [], free = null;
   try {
     const v = document.createElement('video');
@@ -244,9 +261,10 @@ async function scanOldSubs() {
     free = findFreeY(frames, w, h, bands);
   } catch { bands = []; }
   if (id !== state.scanId) return;
+  state.scanning = false;
   // Место для новых субтитров: там, где они меньше всего закроют лицо и графику.
   if (free && !state.yTouched) { state.style.y = free.y; state.autoY = free.sure; }
-  if (!bands.length) { setOldNote('', false); syncStyleUI(); styleChanged(); return; }
+  if (!bands.length) { syncStyleUI(); styleChanged(); return; }
   const main = bands.find((b) => b.main) || bands[0];
   // Рамки запоминаем для ручного блока на вкладке «Стиль», но сами ничего не стираем.
   state.cover.bands = bands.map(({ top, h, w, spans }) => ({ top, h, w, spans: spans.map(([a, e]) => [a * state.scanDur, e * state.scanDur]) }));
@@ -274,7 +292,12 @@ els.oldBtns.querySelectorAll('button').forEach((b) => b.addEventListener('click'
   if (b.dataset.v === 'new') { if (!state.busy) els.file.click(); return; }
   if (b.dataset.v === 'only') { setOwnSubs(false); return; }
   state.found = false;
-  setOldNote('', false);
+  state.keepBoth = true;
+  renderNote();
+}));
+els.oldBtns3.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.v === 'only') { setOwnSubs(false); return; }
+  if (state.caps.length) showTab('kit'); else startAsr('text');
 }));
 els.oldBtns2.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.v === 'own') { setOwnSubs(true); return; }
@@ -647,8 +670,7 @@ function syncStyleUI() {
   els.cH.value = Math.round(bd.h * 100);
   els.cW.value = Math.round(bd.w * 100);
   renderBands();
-  if (state.found || !state.ownSubs) setOldNote(oldNoteText(), state.ownSubs ? 'ask' : 'kept');
-  else if (!els.oldBtns2.hidden) setOldNote('', false);
+  renderNote();
   els.own.checked = state.ownSubs;
   els.noOwn.hidden = state.ownSubs;
   kitUI?.sync();
