@@ -576,7 +576,10 @@ export function initKit(app) {
     const seg = Number.isInteger(s.first) && s.first >= 0 ? kit.segs[s.first] : null;
     if (seg && n === 0) { const len = Math.max(0.4, seg.end - seg.start); return [seg.start + len * 0.25, seg.start + len * 0.55, seg.start + len * 0.85]; }
     const base = seg ? seg.start : d * (i + 0.5) / total;
-    const t = (base + n * d / 7) % d;
+    // Первые нажатия «Другой кадр» берут соседние мгновения того же места (моргнул, смазалось),
+    // следующие уходят в другие места ролика.
+    if (n > 0 && n <= 4) return [Math.min(d - 0.05, Math.max(0, base + 0.15 + n * 0.45))];
+    const t = (base + (n - 4) * d / 5) % d;
     return [t, (t + 0.4) % d, (t + 0.9) % d];
   }
 
@@ -630,7 +633,7 @@ export function initKit(app) {
         row.className = 'kshot';
         const other = document.createElement('button');
         other.type = 'button'; other.className = 'btn small'; other.textContent = 'Другой кадр';
-        other.addEventListener('click', async () => { s._shotN = ((s._shotN || 0) + 1) % 7; s._shiftY = 0; other.disabled = true; await loadShots(); other.disabled = false; });
+        other.addEventListener('click', async () => { s._shotN = ((s._shotN || 0) + 1) % 9; s._shiftY = 0; other.disabled = true; await loadShots(); other.disabled = false; });
         const move = (label, title, step) => {
           const m = document.createElement('button');
           m.type = 'button'; m.className = 'btn small'; m.textContent = label; m.title = title;
