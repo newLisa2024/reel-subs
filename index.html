@@ -161,6 +161,7 @@
           <p class="hint tiny">После распознавания текст можно проверить и поправить на вкладке «2. Текст».</p>
         </div>
         <div id="kitSetup" hidden>
+          <p id="kitLen" class="hint" hidden></p>
           <label class="field"><span>На каком языке писать посты и карусель</span>
             <select id="kitWrite">
               <option value="">Как в ролике</option>
@@ -190,9 +191,11 @@
             <h3 class="kh" id="kitSecClips">Нарезки</h3>
             <p class="hint tiny">Это короткие ролики из вашего видео. Каждый выкладывается отдельно как рилс, шортс или клип, по одному в день. Текст в рамке под названием — готовая подпись к нему.</p>
             <p id="kitNote" class="hint"></p>
-            <label class="check"><input id="kitWithSubs" type="checkbox" checked><span>Накладывать мои субтитры на нарезки</span></label>
-            <div id="kitClips"></div>
-            <button id="kitAllClips" class="btn ghost wide" type="button">Собрать все нарезки подряд</button>
+            <div id="kitClipsBox">
+              <label class="check"><input id="kitWithSubs" type="checkbox" checked><span>Накладывать мои субтитры на нарезки</span></label>
+              <div id="kitClips"></div>
+              <button id="kitAllClips" class="btn ghost wide" type="button">Собрать все нарезки подряд</button>
+            </div>
 
             <h3 class="kh" id="kitSecTg">Пост для Telegram</h3>
             <p class="hint tiny">Это текст для вашего канала. Нажмите «Скопировать», откройте Telegram и вставьте его в новое сообщение канала. Можно приложить одну из нарезок.</p>
@@ -211,9 +214,11 @@
             <button class="btn small kcopy" data-copy="kitTh" type="button">Скопировать</button>
 
             <h3 class="kh" id="kitSecCar">Карусель</h3>
-            <div class="seg" id="kitTheme"></div>
+            <div class="seg kthemes" id="kitTheme"></div>
+            <div class="kcolor"><label for="kitColor">Свой цвет</label><input id="kitColor" type="color" value="#ffd23f"><button id="kitColorReset" class="btn small" type="button">Как у субтитров</button></div>
+            <p id="kitFrameNote" class="hint tiny" hidden>Кадры берутся из вашего ролика в те моменты, о которых слайд. Страница не умеет понимать, моргнул ли человек, поэтому просмотрите слайды: если кадр неудачный, нажмите «Другой кадр» под слайдом, он возьмёт соседнее мгновение. Кнопки «Выше» и «Ниже» сдвигают кадр, если обрезалось лицо или в него попали субтитры.</p>
             <p class="hint tiny">Это картинки для публикации-карусели в Instagram, можно выложить и в Telegram альбомом. Кнопка внизу скачает их архивом вместе с текстами: в архиве картинки по номерам и отдельные файлы telegram.txt, instagram.txt, threads.txt и подписи к нарезкам.</p>
-            <p class="hint tiny">Цвет выделения берётся из «Акцента» на вкладке «Стиль». Заголовок и текст каждого слайда можно поправить под картинкой.</p>
+            <p class="hint tiny">Заголовок и текст каждого слайда можно поправить под картинкой.</p>
             <div id="kitSlides" class="kslides"></div>
             <button id="kitZip" class="btn primary wide" type="button">Скачать карусель и тексты архивом</button>
           </div>

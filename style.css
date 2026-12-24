@@ -156,3 +156,9 @@ input[type=password] { font: inherit; color: var(--ink); background: var(--bg); 
 .knav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 14px 0 0; font-size: 12px; color: var(--muted, #9aa0aa); }
 .knav button { font: inherit; color: inherit; background: none; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
 .knav button:hover { color: #fff; border-color: rgba(255,255,255,.4); }
+.seg.kthemes { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.seg.kthemes button { font-size: 13px; padding: 9px 4px; }
+.kcolor { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font-size: 13px; }
+.kcolor input[type=color] { width: 44px; height: 32px; padding: 0; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; background: none; cursor: pointer; }
+.kshot { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 4px; margin-bottom: 6px; }
+.kshot .btn.small { padding: 6px 2px; font-size: 12px; }
