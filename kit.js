@@ -208,11 +208,19 @@ export function drawSlide(ctx, slide, index, total, themeKey, accent, swipe = '�
  * и не тёмный. band: полоса вшитых субтитров, её потом оставляет за краем cover().
  */
 export async function grabFrame(video, times, band = null) {
-  const seek = (t) => new Promise((res) => {
-    let done = false;
-    const fin = () => { if (!done) { done = true; video.removeEventListener('seeked', fin); res(); } };
-    video.addEventListener('seeked', fin); setTimeout(fin, 2500); video.currentTime = t;
-  });
+  // Ждём, пока ролик правда встанет на нужное место и кадр будет готов. На тяжёлых роликах
+  // это бывает дольше пары секунд; рисовать раньше нельзя, получится чёрный кадр.
+  const seek = async (t) => {
+    video.currentTime = t;
+    const until = performance.now() + 10000;
+    while (performance.now() < until) {
+      await new Promise((r) => setTimeout(r, 40));
+      if (!video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - t) < 0.3) break;
+    }
+    // Ещё один кадр отрисовки, чтобы декодер успел отдать картинку.
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    return !video.seeking && video.readyState >= 2;
+  };
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return null;
   const small = document.createElement('canvas');
@@ -220,7 +228,7 @@ export async function grabFrame(video, times, band = null) {
   const sx = small.getContext('2d', { willReadFrequently: true });
   let best = null;
   for (const t of times) {
-    await seek(Math.max(0, Math.min((video.duration || t) - 0.05, t)));
+    if (!await seek(Math.max(0, Math.min((video.duration || t) - 0.1, t)))) continue;
     sx.drawImage(video, 0, 0, small.width, small.height);
     const d = sx.getImageData(0, 0, small.width, small.height).data;
     let lum = 0, edge = 0;
@@ -231,7 +239,9 @@ export async function grabFrame(video, times, band = null) {
     }
     const n = d.length / 4;
     lum /= n; edge /= n;
-    const score = (lum < 28 || lum > 240 ? -1000 : 0) + edge;
+    // Чёрный или выбеленный кадр не берём совсем: лучше слайд без кадра, чем с пустым.
+    if (lum < 20 || lum > 245) continue;
+    const score = edge;
     if (!best || score > best.score) {
       // Кадр сохраняем целиком: обрезку под слайд делает cover(), её можно сдвигать.
       const c = document.createElement('canvas');
@@ -297,7 +307,7 @@ export function initKit(app) {
     progress: $('kitProgress'), error: $('kitError'), out: $('kitOut'), note: $('kitNote'),
     clips: $('kitClips'), allClips: $('kitAllClips'), withSubs: $('kitWithSubs'),
     tg: $('kitTg'), ig: $('kitIg'), th: $('kitTh'), thNone: $('kitThNone'), slides: $('kitSlides'), theme: $('kitTheme'), zip: $('kitZip'),
-    settings: $('kitSettings'), len: $('kitLen'), color: $('kitColor'), colorReset: $('kitColorReset'), frameNote: $('kitFrameNote'), clipsBox: $('kitClipsBox'), lang: $('kitLang'), asr: $('kitAsr'), write: $('kitWrite'),
+    settings: $('kitSettings'), len: $('kitLen'), color: $('kitColor'), colorReset: $('kitColorReset'), frameNote: $('kitFrameNote'), frameMiss: $('kitFrameMiss'), clipsBox: $('kitClipsBox'), lang: $('kitLang'), asr: $('kitAsr'), write: $('kitWrite'),
   };
   const kit = { plan: null, segs: [], duration: 0, theme: get(LS.theme) || 'dark', urls: [] };
   const server = () => (get(LS.url) || DEFAULT_SERVER).replace(/\/+$/, '');
@@ -583,25 +593,46 @@ export function initKit(app) {
     return [t, (t + 0.4) % d, (t + 0.9) % d];
   }
 
-  let shotVideo = null;
-  /** Берёт кадры для всех слайдов, которым они ещё не взяты, и перерисовывает их. */
+  let shotVideo = null, shotBusy = null;
+  /** Берёт кадры для всех слайдов, которым они ещё не взяты, и перерисовывает их. По одному запуску за раз. */
   async function loadShots() {
-    if (!THEMES[kit.theme].img || !app.state.url) return;
+    while (shotBusy) await shotBusy;
+    shotBusy = loadShotsNow().finally(() => { shotBusy = null; });
+    return shotBusy;
+  }
+  async function loadShotsNow() {
+    if (!kit.plan || !THEMES[kit.theme].img || !app.state.url) return;
     const slides = kit.plan.slides, plan = kit.plan;
-    if (!shotVideo || shotVideo._url !== app.state.url) {
+    const open = async () => {
       shotVideo = document.createElement('video');
       shotVideo.muted = true; shotVideo.playsInline = true; shotVideo.preload = 'auto';
       shotVideo._url = shotVideo.src = app.state.url;
       await new Promise((res) => { shotVideo.onloadeddata = res; shotVideo.onerror = res; setTimeout(res, 15000); });
-    }
+    };
+    if (!shotVideo || shotVideo._url !== app.state.url) await open();
     // Самая нижняя из найденных полос вшитых субтитров.
     const band = [...(app.state.oldBands || [])].sort((a, b) => b.top - a.top)[0] || null;
+    const d = kit.duration || 1;
     for (let i = 0; i < slides.length; i++) {
       const s = slides[i], n = s._shotN || 0, key = `${i}:${n}`;
-      if (!kit.shots.has(key)) kit.shots.set(key, await grabFrame(shotVideo, shotTimes(s, i, slides.length, n), band));
-      if (plan !== kit.plan) return;
+      if (!kit.shots.get(key)) {
+        let shot = await grabFrame(shotVideo, shotTimes(s, i, slides.length, n), band);
+        // Кадр не получился (тёмное место, ролик не успел): пробуем соседние места.
+        if (!shot) shot = await grabFrame(shotVideo, [0.5, 1.5, -1.5, 3, -3].map((x) => Math.min(d - 0.1, Math.max(0, shotTimes(s, i, slides.length, 0)[0] + x))), band);
+        if (!shot) shot = await grabFrame(shotVideo, [d * (i + 0.5) / slides.length, d * 0.3, d * 0.6], band);
+        if (!shot) {
+          // Ролик «залип»: открываем его заново и пробуем ещё раз.
+          await open();
+          shot = await grabFrame(shotVideo, [...shotTimes(s, i, slides.length, n), d * (i + 0.5) / slides.length], band);
+        }
+        if (plan !== kit.plan) return;
+        if (shot) kit.shots.set(key, shot);
+      }
       s._draw?.();
     }
+    const miss = slides.filter((s, i) => !kit.shots.get(`${i}:${s._shotN || 0}`)).length;
+    el.frameMiss.hidden = !miss;
+    el.frameMiss.textContent = miss ? `Для ${miss} из ${slides.length} слайдов кадр из ролика взять не получилось, они нарисованы без кадра. Нажмите под таким слайдом «Другой кадр».` : '';
   }
 
   async function renderSlides() {
@@ -609,6 +640,7 @@ export function initKit(app) {
     el.color.value = color();
     const th = THEMES[kit.theme], withImg = !!th.img;
     el.frameNote.hidden = !withImg;
+    el.frameMiss.hidden = true;
     await Promise.all([document.fonts.load(th.font.replace('{s}', 80), 'Привет Hi'), document.fonts.load('500 46px "Onest"', 'Привет Hi'), document.fonts.load('700 30px "Onest"', 'Привет Hi')]).catch(() => {});
     const slides = kit.plan.slides;
     kit.shots ||= new Map();
